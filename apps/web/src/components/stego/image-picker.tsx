@@ -10,17 +10,12 @@ import { Button } from "@/components/ui/button.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { apiPost } from "@/lib/api.ts";
+import { formatBytes } from "@/lib/format.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
 import { cn } from "@/lib/utils.ts";
 
 const RECENT_PATH = "/api/v1/images?limit=12";
 const ACCEPT = "image/png,image/jpeg,image/webp";
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 /** Upload a new image or pick one of the latest stored ones. */
 export function ImagePicker({
