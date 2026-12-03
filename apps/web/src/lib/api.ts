@@ -8,6 +8,8 @@ export class ApiRequestError extends Error {
     message: string,
     /** Seconds from the `Retry-After` header, set on 429 responses. */
     readonly retryAfterSeconds?: number,
+    /** The error body's `details`, e.g. the sizes of a 422 `message_too_large`. */
+    readonly details?: unknown,
   ) {
     super(message);
   }
@@ -126,6 +128,7 @@ export function createApiClient({
       parsed.success ? parsed.data.error.code : "unknown",
       parsed.success ? parsed.data.error.message : res.statusText,
       retryAfter > 0 ? retryAfter : undefined,
+      parsed.success ? parsed.data.error.details : undefined,
     );
   }
 
