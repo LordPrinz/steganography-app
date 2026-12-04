@@ -2,6 +2,7 @@
 
 import { ImageDetail, type ImageMeta, ImagePage } from "@stego/contracts";
 import {
+  type InfiniteData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -10,7 +11,7 @@ import {
 import { Download, ImageOff, Images, Loader2, LockKeyhole, ScanSearch, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -25,19 +26,38 @@ import {
 } from "@/components/ui/sheet.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { useApiQuery } from "@/hooks/use-api-query.ts";
+import { useConfirmFocus } from "@/hooks/use-confirm-focus.ts";
 import { apiDelete, apiGet } from "@/lib/api.ts";
 import { formatBytes, formatDateTime } from "@/lib/format.ts";
+import { OPERATIONS_PATH } from "@/lib/history-filters.ts";
+import { parseImageId } from "@/lib/image-id.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
 import { sameOriginImageUrl } from "@/lib/storage-url.ts";
 
 const PAGE_SIZE = 24;
 const IMAGES_PREFIX = "/api/v1/images";
 
-/** Drops every cached image list and the detail of `id`, after it was deleted. */
+/**
+ * Drops `id` from the cached gallery and its detail, and refreshes every image list and
+ * operations history (their links point at images), after it was deleted.
+ */
 export function forgetImage(queryClient: QueryClient, id: string) {
+  queryClient.setQueriesData<InfiniteData<ImagePage>>(
+    { queryKey: [IMAGES_PREFIX, "gallery"] },
+    (data) =>
+      data && {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          images: page.images.filter((image) => image.id !== id),
+        })),
+      },
+  );
   queryClient.removeQueries({ queryKey: [`${IMAGES_PREFIX}/${id}`] });
   return queryClient.invalidateQueries({
-    predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(IMAGES_PREFIX),
+    predicate: (q) =>
+      typeof q.queryKey[0] === "string" &&
+      (q.queryKey[0].startsWith(IMAGES_PREFIX) || q.queryKey[0].startsWith(OPERATIONS_PATH)),
   });
 }
 
@@ -45,7 +65,7 @@ export function GalleryView() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const previewId = searchParams.get("image");
+  const previewId = parseImageId(searchParams.get("image"));
 
   const images = useInfiniteQuery({
     queryKey: [IMAGES_PREFIX, "gallery"],
@@ -64,13 +84,24 @@ export function GalleryView() {
     router.replace(id ? `${pathname}?image=${id}` : pathname, { scroll: false });
   }
 
+  const status = images.isPending
+    ? "Loading images…"
+    : images.isError
+      ? ""
+      : `${all.length} ${all.length === 1 ? "image" : "images"} loaded${images.hasNextPage ? ", more available" : ""}.`;
+
   return (
     <>
+      <p role="status" aria-live="polite" className="sr-only">
+        {status}
+      </p>
       {images.isPending ? (
-        <GalleryGrid>
+        <GalleryGrid busy>
           {Array.from({ length: 8 }, (_, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders.
-            <Skeleton key={i} className="aspect-square w-full rounded-xl" />
+            <li key={i}>
+              <Skeleton className="aspect-square w-full rounded-xl" />
+            </li>
           ))}
         </GalleryGrid>
       ) : images.isError ? (
@@ -81,7 +112,7 @@ export function GalleryView() {
         <EmptyGallery />
       ) : (
         <div className="flex flex-col gap-4">
-          <GalleryGrid>
+          <GalleryGrid busy={images.isFetchingNextPage}>
             {all.map((image) => (
               <ImageCard key={image.id} image={image} onOpen={() => preview(image.id)} />
             ))}
@@ -104,9 +135,12 @@ export function GalleryView() {
   );
 }
 
-function GalleryGrid({ children }: { children: React.ReactNode }) {
+function GalleryGrid({ children, busy }: { children: React.ReactNode; busy?: boolean }) {
   return (
-    <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 [&>*]:list-none">
+    <ul
+      aria-busy={busy}
+      className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 [&>*]:list-none"
+    >
       {children}
     </ul>
   );
@@ -134,16 +168,34 @@ function EmptyGallery() {
 
 /** The presigned URL of an image, fetched per card; null while loading, "error" when it failed. */
 function useImageUrl(id: string | null) {
-  const detail = useApiQuery(`${IMAGES_PREFIX}/${id}`, ImageDetail, {
+  return useApiQuery(`${IMAGES_PREFIX}/${id}`, ImageDetail, {
     enabled: id !== null,
     staleTime: 5 * 60_000,
     retry: false,
   });
-  return detail;
+}
+
+/**
+ * Handlers for an <img> showing a presigned URL: when it fails (usually an expired URL) the
+ * detail is refetched for a fresh one, once, until an image loads again.
+ */
+function useExpiredUrlRetry(refetch: () => unknown) {
+  const retried = useRef(false);
+  return {
+    onError: () => {
+      if (retried.current) return;
+      retried.current = true;
+      refetch();
+    },
+    onLoad: () => {
+      retried.current = false;
+    },
+  };
 }
 
 function Thumbnail({ id, className }: { id: string; className?: string }) {
   const detail = useImageUrl(id);
+  const retry = useExpiredUrlRetry(detail.refetch);
   if (detail.isPending) return <Skeleton className={className} />;
   if (detail.isError) {
     return (
@@ -158,6 +210,8 @@ function Thumbnail({ id, className }: { id: string; className?: string }) {
       src={detail.data.url}
       alt=""
       loading="lazy"
+      onError={retry.onError}
+      onLoad={retry.onLoad}
       className={`bg-muted/40 object-contain ${className ?? ""}`}
     />
   );
@@ -165,7 +219,8 @@ function Thumbnail({ id, className }: { id: string; className?: string }) {
 
 function ImageCard({ image, onOpen }: { image: ImageMeta; onOpen: () => void }) {
   const queryClient = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
+  const { confirming, toggle, confirmRef, triggerRef } = useConfirmFocus();
+  const label = `${image.kind} image ${image.width} × ${image.height}`;
   const remove = useMutation({
     mutationFn: () => apiDelete(`${IMAGES_PREFIX}/${image.id}`),
     onSuccess: () => forgetImage(queryClient, image.id),
@@ -176,8 +231,9 @@ function ImageCard({ image, onOpen }: { image: ImageMeta; onOpen: () => void }) 
       <button
         type="button"
         onClick={onOpen}
+        data-open-image={image.id}
         className="relative focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-        aria-label={`Open ${image.kind} image ${image.width} × ${image.height}`}
+        aria-label={`Open ${label}`}
       >
         <Thumbnail id={image.id} className="aspect-square w-full" />
         <Badge
@@ -197,8 +253,10 @@ function ImageCard({ image, onOpen }: { image: ImageMeta; onOpen: () => void }) 
         {confirming ? (
           <div className="flex shrink-0 gap-1">
             <Button
+              ref={confirmRef}
               size="xs"
               variant="destructive"
+              aria-label={`Confirm delete ${label}`}
               disabled={remove.isPending}
               onClick={() => remove.mutate()}
             >
@@ -210,7 +268,7 @@ function ImageCard({ image, onOpen }: { image: ImageMeta; onOpen: () => void }) 
               disabled={remove.isPending}
               onClick={() => {
                 remove.reset();
-                setConfirming(false);
+                toggle(false);
               }}
             >
               Cancel
@@ -218,10 +276,11 @@ function ImageCard({ image, onOpen }: { image: ImageMeta; onOpen: () => void }) 
           </div>
         ) : (
           <Button
+            ref={triggerRef}
             size="icon-xs"
             variant="ghost"
-            aria-label="Delete image"
-            onClick={() => setConfirming(true)}
+            aria-label={`Delete ${label}`}
+            onClick={() => toggle(true)}
           >
             <Trash2 />
           </Button>
@@ -239,11 +298,14 @@ function ImageCard({ image, onOpen }: { image: ImageMeta; onOpen: () => void }) 
 function PreviewSheet({ imageId, onClose }: { imageId: string | null; onClose: () => void }) {
   const queryClient = useQueryClient();
   const detail = useImageUrl(imageId);
+  const retry = useExpiredUrlRetry(detail.refetch);
+  const openedId = useRef<string | null>(null);
+  if (imageId) openedId.current = imageId;
   const remove = useMutation({
     mutationFn: (id: string) => apiDelete(`${IMAGES_PREFIX}/${id}`),
     onSuccess: async (_, id) => {
-      onClose();
       await forgetImage(queryClient, id);
+      onClose();
     },
   });
   const [confirming, setConfirming] = useState(false);
@@ -260,7 +322,14 @@ function PreviewSheet({ imageId, onClose }: { imageId: string | null; onClose: (
         }
       }}
     >
-      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+      <SheetContent
+        className="w-full overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={(event) => {
+          // No trigger element: hand focus back to the card that opened the preview.
+          event.preventDefault();
+          document.querySelector<HTMLElement>(`[data-open-image="${openedId.current}"]`)?.focus();
+        }}
+      >
         <SheetHeader>
           <SheetTitle>
             {image ? `${image.width} × ${image.height} ${image.kind} image` : "Image"}
@@ -280,6 +349,8 @@ function PreviewSheet({ imageId, onClose }: { imageId: string | null; onClose: (
               <img
                 src={image.url}
                 alt=""
+                onError={retry.onError}
+                onLoad={retry.onLoad}
                 className="max-h-[60vh] w-full rounded-lg border bg-muted/40 object-contain"
               />
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

@@ -11,7 +11,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { ArrowUpRight, History, ImageIcon, Loader2, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -19,6 +19,7 @@ import { Card } from "@/components/ui/card.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { NativeSelect } from "@/components/ui/native-select.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
+import { useConfirmFocus } from "@/hooks/use-confirm-focus.ts";
 import { apiDelete, apiGet } from "@/lib/api.ts";
 import { formatDateTime } from "@/lib/format.ts";
 import {
@@ -62,11 +63,20 @@ export function HistoryView() {
 
   const all = history.data?.pages.flatMap((p) => p.operations) ?? [];
 
+  const status = history.isPending
+    ? "Loading history…"
+    : history.isError
+      ? ""
+      : `${all.length} ${all.length === 1 ? "entry" : "entries"} loaded${history.hasNextPage ? ", more available" : ""}.`;
+
   return (
     <div className="flex flex-col gap-4">
       <Filters filters={filters} onChange={setFilter} />
+      <p role="status" aria-live="polite" className="sr-only">
+        {status}
+      </p>
       {history.isPending ? (
-        <div className="flex flex-col gap-3">
+        <div aria-busy="true" className="flex flex-col gap-3">
           {Array.from({ length: 4 }, (_, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders.
             <Skeleton key={i} className="h-28 w-full rounded-xl" />
@@ -80,7 +90,7 @@ export function HistoryView() {
         <EmptyHistory filtered={filtered} onClear={() => router.replace(pathname)} />
       ) : (
         <>
-          <ul className="flex flex-col gap-3">
+          <ul aria-busy={history.isFetchingNextPage} className="flex flex-col gap-3">
             {all.map((op) => (
               <HistoryRow key={op.id} operation={op} />
             ))}
@@ -211,7 +221,7 @@ function operationHref(op: OperationListItem): string | null {
 
 function HistoryRow({ operation: op }: { operation: OperationListItem }) {
   const queryClient = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
+  const { confirming, toggle, confirmRef, triggerRef } = useConfirmFocus();
   const remove = useMutation({
     mutationFn: () => apiDelete(`${OPERATIONS_PATH}/${op.id}`),
     onSuccess: () =>
@@ -224,6 +234,7 @@ function HistoryRow({ operation: op }: { operation: OperationListItem }) {
   const result = formatResult(op);
   const href = operationHref(op);
   const status = STATUS_BADGE[op.status];
+  const entry = `${TYPE_LABEL[op.type].toLowerCase()} entry from ${formatDateTime(op.createdAt)}`;
 
   return (
     <li className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm">
@@ -278,8 +289,10 @@ function HistoryRow({ operation: op }: { operation: OperationListItem }) {
           {confirming ? (
             <>
               <Button
+                ref={confirmRef}
                 size="xs"
                 variant="destructive"
+                aria-label={`Confirm delete ${entry}`}
                 disabled={remove.isPending}
                 onClick={() => remove.mutate()}
               >
@@ -292,7 +305,7 @@ function HistoryRow({ operation: op }: { operation: OperationListItem }) {
                 disabled={remove.isPending}
                 onClick={() => {
                   remove.reset();
-                  setConfirming(false);
+                  toggle(false);
                 }}
               >
                 Cancel
@@ -300,12 +313,13 @@ function HistoryRow({ operation: op }: { operation: OperationListItem }) {
             </>
           ) : (
             <Button
+              ref={triggerRef}
               size="icon-xs"
               variant="ghost"
-              aria-label="Delete history entry"
+              aria-label={`Delete ${entry}`}
               title={isActive(op) ? "Wait for it to finish" : "Delete history entry (keeps images)"}
               disabled={isActive(op)}
-              onClick={() => setConfirming(true)}
+              onClick={() => toggle(true)}
             >
               <Trash2 />
             </Button>
