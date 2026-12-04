@@ -13,6 +13,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Check, Clock, Copy, Loader2, RotateCcw } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
+import { KeyCard } from "@/components/keys/key-card.tsx";
 import { ImagePicker } from "@/components/stego/image-picker.tsx";
 import { MethodFields } from "@/components/stego/method-fields.tsx";
 import { OperationStatus } from "@/components/stego/operation-status.tsx";
@@ -29,9 +30,11 @@ import {
 } from "@/components/ui/card.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { useKeyDraft } from "@/hooks/use-key-draft.ts";
 import { useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
+import { keyRefusalMessage } from "@/lib/key-errors.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
 import { cn } from "@/lib/utils.ts";
@@ -77,6 +80,7 @@ function DecodeForm({
   const modeName = useId();
   const [selections, setSelections] = useState<Partial<Record<StegoMethod, MethodSelection>>>({});
   const cooldown = useCooldown();
+  const keyDraft = useKeyDraft();
 
   const submit = useMutation({
     mutationFn: (body: DecodeRequest) =>
@@ -95,8 +99,13 @@ function DecodeForm({
   });
   const methodsValid =
     mode === "auto" || (chosen.length > 0 && chosen.every((s) => selectionError(s) === null));
+  const keyRefused = keyRefusalMessage(submit.error);
   const canSubmit =
-    image !== null && methodsValid && !submit.isPending && cooldown.secondsLeft === 0;
+    image !== null &&
+    methodsValid &&
+    !keyDraft.blocked &&
+    !submit.isPending &&
+    cooldown.secondsLeft === 0;
 
   function toggle(id: StegoMethod, on: boolean) {
     submit.reset();
@@ -115,6 +124,7 @@ function DecodeForm({
       imageId: image.id,
       method:
         mode === "auto" ? "auto" : chosen.length === 1 ? (chosen[0] as MethodSelection) : chosen,
+      ...(keyDraft.key && { key: keyDraft.key }),
     });
   }
 
@@ -197,7 +207,16 @@ function DecodeForm({
         </CardContent>
       </Card>
 
-      {submit.isError && (
+      <KeyCard
+        step={3}
+        verb="reveal"
+        draft={keyDraft}
+        error={keyRefused}
+        disabled={submit.isPending}
+        onEdit={submit.reset}
+      />
+
+      {submit.isError && !keyRefused && (
         <Alert variant="destructive" role="alert">
           {requestErrorMessage(submit.error)}
         </Alert>

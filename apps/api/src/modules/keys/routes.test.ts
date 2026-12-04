@@ -49,6 +49,7 @@ describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
       for (const [method, path] of [
         ["POST", "/keys"],
         ["POST", "/keys/rotate"],
+        ["POST", "/keys/verify"],
         ["GET", "/keys/active"],
         ["DELETE", "/keys/active"],
       ] as const) {
@@ -66,6 +67,7 @@ describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
       for (const [method, path] of [
         ["POST", "/keys"],
         ["POST", "/keys/rotate"],
+        ["POST", "/keys/verify"],
         ["DELETE", "/keys/active"],
       ] as const) {
         const res = await a.request(method, path, { headers: { origin: "https://evil.example" } });
@@ -196,6 +198,95 @@ describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
     } finally {
       await stop();
     }
+  });
+
+  describe("verify", () => {
+    const post = (client: Client, body: unknown) =>
+      client.request("POST", "/keys/verify", {
+        body: typeof body === "string" ? body : JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+      });
+
+    test("accepts the active key with 204 and no body", async () => {
+      const { a } = await start();
+      try {
+        const issued = await a.issue();
+        const res = await post(a, { key: issued.key });
+        expect(res.status).toBe(204);
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(await res.text()).toBe("");
+      } finally {
+        await stop();
+      }
+    });
+
+    test("answers key_invalid for a malformed, unknown or foreign key, without echoing it", async () => {
+      const { a, b } = await start();
+      try {
+        const issued = await a.issue();
+        await b.issue();
+        for (const key of ["nonsense", "sk_short", `${issued.key}x`]) {
+          const res = await post(b, { key });
+          expect(res.status).toBe(400);
+          const text = await res.text();
+          expect(text).not.toContain(key);
+          expect(ApiError.parse(JSON.parse(text)).error.code).toBe("key_invalid");
+        }
+        const foreign = await post(b, { key: issued.key });
+        expect(foreign.status).toBe(400);
+        expect(await errorCode(foreign)).toBe("key_invalid");
+      } finally {
+        await stop();
+      }
+    });
+
+    test("answers key_revoked for a rotated or revoked key", async () => {
+      const { a } = await start();
+      try {
+        const first = await a.issue();
+        await a.request("POST", "/keys/rotate");
+        const res = await post(a, { key: first.key });
+        expect(res.status).toBe(403);
+        const text = await res.text();
+        expect(text).not.toContain(first.key);
+        expect(ApiError.parse(JSON.parse(text)).error.code).toBe("key_revoked");
+      } finally {
+        await stop();
+      }
+    });
+
+    test("rejects a body that is not {key} with invalid_request", async () => {
+      const { a } = await start();
+      try {
+        for (const body of [
+          "not json",
+          {},
+          { key: 1 },
+          { key: "x".repeat(300) },
+          { key: "a", extra: 1 },
+        ]) {
+          const res = await post(a, body);
+          expect(res.status).toBe(400);
+          expect(await errorCode(res)).toBe("invalid_request");
+        }
+      } finally {
+        await stop();
+      }
+    });
+
+    test("is rate limited per user", async () => {
+      const { a, b } = await start();
+      try {
+        const limiter = createRateLimiter(deps.kv, KEY_RATE_LIMITS.verify);
+        for (let i = 0; i < KEY_RATE_LIMITS.verify.limit; i++) await limiter.hit(a.userId);
+        const res = await post(a, { key: "sk_x" });
+        expect(res.status).toBe(429);
+        expect(res.headers.get("retry-after")).not.toBeNull();
+        expect((await post(b, { key: "sk_x" })).status).toBe(400);
+      } finally {
+        await stop();
+      }
+    });
   });
 
   test("changes are rate limited per user", async () => {

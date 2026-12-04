@@ -50,6 +50,10 @@ key changes embedding, and how it travels to the worker.
   raw key, once, with `Cache-Control: no-store`. Sign-up does not issue a key; the user asks for it.
 - If the response carrying a new key is lost, the key is unusable to everyone, and the user rotates. The
   service retries once when a generated hash is already stored.
+- `POST /api/v1/keys/verify` takes `{key}` and answers 204 for the active key, 400 `key_invalid` (malformed or
+  unknown) or 403 `key_revoked`. It needs a session and the app's Origin, never echoes the key and has its own
+  per-user rate limit (30 per 10 minutes). The sign-in form uses it so a mistyped key shows up at once, not on
+  the first encode.
 - Issue, rotate and revoke share a per-user rate limit (20 per hour). `verifyUserKey(userId, rawKey)` in
   `apps/api/src/modules/keys/service.ts` is what encode and decode (#57) call; it answers `key_invalid` for a
   malformed or unknown key and `key_revoked` for a revoked one, and updates `last_used_at` on success.
@@ -178,3 +182,19 @@ unchanged. `createMethod(selection, key?)` builds it for a request.
 - **Out of scope.** Lab experiments take no key, so they measure the unkeyed methods; keyed placement does
   not change how data survives JPEG, resizing or blur, only where it sits. The key is not part of the image,
   so the user must say whether a decode is keyed.
+
+## Web client (#54)
+
+- **Where the key lives.** The browser keeps the key in a React context (`KeyProvider`, backed by a small
+  in-memory store in `apps/web/src/lib/key-store.ts`) and nowhere else: not `localStorage`, not
+  `sessionStorage`, not a cookie, not the TanStack Query cache. A reload or a closed tab forgets it, and so does
+  signing out. The cost is that the user types the key again after a reload; the gain is that no script or
+  extension reading web storage, and no other tab, can find it. The key page and the sign-in form fill the
+  store, and the encode and decode forms start from it.
+- **Sign-in.** The key field is optional. After a successful login the form calls `/keys/verify`. A bad key
+  does not undo the sign-in: the user stays signed in, sees why the key failed and can fix it or continue
+  without one.
+- **Key page.** `/key` shows the fingerprint, creation time and last use, and creates, rotates and revokes
+  with a confirmation that repeats the cutoff above. The raw key is held in component state only while the
+  one-time panel is open; the mutation functions return nothing, so it never enters the mutation or query cache.
+  The panel stays until the user confirms they saved the key, and the tab warns before closing while it is open.

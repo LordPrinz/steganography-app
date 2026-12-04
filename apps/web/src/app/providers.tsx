@@ -3,6 +3,7 @@
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { type ReactNode, useState } from "react";
+import { KeyProvider } from "@/components/keys/key-provider.tsx";
 import { replaceSession } from "@/hooks/use-session.ts";
 import { ApiRequestError } from "@/lib/api.ts";
 
@@ -22,7 +23,9 @@ export function Providers({ children }: { children: ReactNode }) {
   );
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <KeyProvider>{children}</KeyProvider>
+      </QueryClientProvider>
     </ThemeProvider>
   );
 }

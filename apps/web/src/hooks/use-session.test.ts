@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { replaceSession, SESSION_KEY } from "./use-session.ts";
 
 test("replaceSession drops data cached for the previous user", () => {
@@ -19,4 +19,17 @@ test("replaceSession(null) signs out and clears the cache", () => {
   replaceSession(queryClient, null);
   expect(queryClient.getQueryData(["x"])).toBeUndefined();
   expect(queryClient.getQueryData(SESSION_KEY)).toBeNull();
+});
+
+test("replaceSession reaches components that already observe the session", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(SESSION_KEY, null);
+  const observer = new QueryObserver(queryClient, { queryKey: SESSION_KEY, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => undefined);
+  const user = { id: "u", email: "b@example.com", createdAt: "2026-01-01T00:00:00.000Z" };
+
+  replaceSession(queryClient, user);
+
+  expect(observer.getCurrentResult().data).toEqual(user);
+  unsubscribe();
 });

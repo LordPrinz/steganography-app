@@ -11,7 +11,9 @@ export const SESSION_KEY = ["session"] as const;
  * so it is dropped first; otherwise the next user in this tab could see it.
  */
 export function replaceSession(queryClient: QueryClient, user: AuthUser | null): void {
-  queryClient.clear();
+  // Not `clear()`: that would also drop the session query, and components already observing it (the
+  // header) would keep showing the old state until something else re-rendered them.
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== SESSION_KEY[0] });
   queryClient.setQueryData(SESSION_KEY, user);
 }
 
