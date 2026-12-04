@@ -30,7 +30,7 @@ export type ImageMeta = z.infer<typeof ImageMeta>;
 
 /** An image with a short-lived, presigned URL to fetch its PNG. */
 export const ImageDetail = ImageMeta.extend({
-  url: z.url(),
+  url: z.url({ protocol: /^https?$/ }),
   urlExpiresAt: z.iso.datetime(),
 });
 export type ImageDetail = z.infer<typeof ImageDetail>;

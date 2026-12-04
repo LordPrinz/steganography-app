@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  DEFAULT_SCENARIOS,
+  EXPERIMENT_MAX_PIXELS,
   type ExperimentRequest,
   MAX_EXPERIMENT_VARIANTS,
   type MethodSelection,
@@ -48,7 +50,7 @@ type Mode = "A" | "B";
 const MODES: Record<Mode, { title: string; body: string }> = {
   A: {
     title: "Compare methods",
-    body: "Runs LSB, DCT and DWT with their default settings through the same standard set of 11 attacks. The quickest way to see which one holds up.",
+    body: `Runs LSB, DCT and DWT with their default settings through the same standard set of ${DEFAULT_SCENARIOS.length} attacks. The quickest way to see which one holds up.`,
   },
   B: {
     title: "Tune one method",
@@ -102,6 +104,11 @@ export function LabBuilder({
           : { mode, imageId: image.id, message, method, scenarios: draft },
       )
     : null;
+  // The scenario builder announces its own errors; this is for the rest, so nothing is read out twice.
+  const otherError =
+    request && !request.ok && message.length > 0 && mode === "B"
+      ? request.errors.find((e) => !built.errors.includes(e))
+      : undefined;
   const variants = mode === "A" ? variantCount("A", 0) : built.scenarios.length;
   const tooMany = variants > MAX_EXPERIMENT_VARIANTS;
   // `capacityBytes` already takes ECC overhead, the frame and the codec's message cap into account.
@@ -132,7 +139,8 @@ export function LabBuilder({
         <CardHeader>
           <CardTitle>1. Cover image</CardTitle>
           <CardDescription>
-            The image the message is hidden in, then attacked. Up to 1024 × 1024 pixels.
+            The image the message is hidden in, then attacked. Up to about{" "}
+            {Math.round(EXPERIMENT_MAX_PIXELS / 1_000_000)} megapixel.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -232,7 +240,7 @@ export function LabBuilder({
           <CardTitle>3. Attacks</CardTitle>
           <CardDescription>
             {mode === "A"
-              ? "Mode A always uses the standard set. Switch to “Tune one method” to build your own."
+              ? "“Compare methods” always uses the standard set. Switch to “Tune one method” to build your own."
               : "What happens to the stego image before the message is read back."}
           </CardDescription>
         </CardHeader>
@@ -255,9 +263,7 @@ export function LabBuilder({
           That would run {variants} attacks; an experiment runs at most {MAX_EXPERIMENT_VARIANTS}.
         </Alert>
       )}
-      {request && !request.ok && message.length > 0 && mode === "B" && (
-        <Alert role="status">{request.errors[0]}</Alert>
-      )}
+      {otherError && <Alert role="status">{otherError}</Alert>}
       {submit.isError && (
         <Alert variant="destructive" role="alert">
           {requestErrorMessage(submit.error)}

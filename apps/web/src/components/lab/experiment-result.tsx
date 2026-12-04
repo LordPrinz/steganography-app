@@ -69,7 +69,12 @@ export function ExperimentView({ id, onReset }: { id: string; onReset: () => voi
           {experiment ? (
             <>
               <Settings experiment={experiment} />
-              <Progress experiment={experiment} error={query.error} />
+              <Progress
+                experiment={experiment}
+                error={query.error}
+                polling={query.polling}
+                onRetry={() => query.refetch()}
+              />
             </>
           ) : notFound ? (
             <Alert variant="destructive" role="alert">
@@ -119,7 +124,17 @@ function Settings({ experiment }: { experiment: Experiment }) {
   );
 }
 
-function Progress({ experiment, error }: { experiment: Experiment; error: unknown }) {
+function Progress({
+  experiment,
+  error,
+  polling,
+  onRetry,
+}: {
+  experiment: Experiment;
+  error: unknown;
+  polling: boolean;
+  onRetry: () => void;
+}) {
   const view = progressView(experiment);
   if (view.kind === "hidden") return null;
   if (view.kind === "failed") {
@@ -143,9 +158,17 @@ function Progress({ experiment, error }: { experiment: Experiment; error: unknow
         aria-label={`Experiment progress, ${view.percent} percent`}
       />
       {error !== null && (
-        <p className="text-xs text-muted-foreground">
-          Lost contact with the server ({requestErrorMessage(error)}); still retrying.
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <p>
+            Lost contact with the server ({requestErrorMessage(error)});{" "}
+            {polling ? "still retrying." : "stopped retrying."}
+          </p>
+          {!polling && (
+            <Button variant="outline" size="sm" onClick={onRetry}>
+              Check again
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

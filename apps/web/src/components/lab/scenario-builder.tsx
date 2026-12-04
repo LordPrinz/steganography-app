@@ -88,7 +88,7 @@ export function ScenarioBuilder({
               id={`${id}-${type}`}
               value={value[type]}
               disabled={disabled}
-              inputMode="decimal"
+              inputMode="text"
               autoComplete="off"
               placeholder={ATTACK_INFO[type].placeholder}
               onChange={(e) => patch({ [type]: e.target.value })}
@@ -260,7 +260,7 @@ function StepRow({
           id={`${id}-value`}
           value={step.value}
           disabled={disabled}
-          inputMode="decimal"
+          inputMode="text"
           autoComplete="off"
           className="tabular-nums"
           onChange={(e) => onChange({ ...step, value: e.target.value })}

@@ -28,6 +28,14 @@ describe("image contracts", () => {
     expect(ImageDetail.safeParse(meta).success).toBe(false);
   });
 
+  test("a detail URL must be http or https", () => {
+    for (const url of ["javascript:alert(1)", "data:image/png;base64,AAAA", "ftp://x/y"]) {
+      expect(ImageDetail.safeParse({ ...meta, url, urlExpiresAt: meta.createdAt }).success).toBe(
+        false,
+      );
+    }
+  });
+
   test("a page ends with a null cursor", () => {
     expect(ImagePage.parse({ images: [meta], nextCursor: null }).nextCursor).toBeNull();
   });

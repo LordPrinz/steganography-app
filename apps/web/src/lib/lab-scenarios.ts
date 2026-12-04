@@ -135,12 +135,16 @@ export function draftFromScenarios(scenarios: readonly Scenario[]): ScenarioDraf
   };
 }
 
-/** The scenarios mode A runs, as a draft the user can start from in mode B. */
+/** The scenarios "Compare methods" runs, as a draft to start from in "Tune one method". */
 export const defaultDraft = (): ScenarioDraft => draftFromScenarios(DEFAULT_SCENARIOS);
 
 const DECIMAL_COMMA_ERROR = "use a dot as the decimal separator (0.5, not 0,5)";
 /** "0,5" in a list: a zero is never a valid value, so a comma right after one is a decimal comma. */
-const DECIMAL_COMMA = /(^|[\s;])0,\d/;
+const ZERO_DECIMAL_COMMA = /(^|[\s;])0,\d/;
+/** Scales and sigmas are fractions, so a comma between two digits ("1,5") is far likelier a decimal comma. */
+const ANY_DECIMAL_COMMA = /\d,\d/;
+/** Plain decimal numbers only: no hex (0x10), exponents (1e1), signs or Infinity. */
+const PLAIN_NUMBER = /^(\d+\.?\d*|\.\d+)$/;
 
 /** Numbers separated by commas, semicolons or spaces. Tokens that are not numbers are returned apart. */
 export function parseNumberList(text: string): { values: number[]; invalid: string[] } {
@@ -148,8 +152,7 @@ export function parseNumberList(text: string): { values: number[]; invalid: stri
   const invalid: string[] = [];
   for (const token of text.split(/[\s,;]+/)) {
     if (token === "") continue;
-    const n = Number(token);
-    if (Number.isFinite(n)) values.push(n);
+    if (PLAIN_NUMBER.test(token)) values.push(Number(token));
     else invalid.push(token);
   }
   return { values, invalid };
@@ -181,7 +184,7 @@ export function buildScenarios(draft: ScenarioDraft): BuiltScenarios {
   if (draft.baseline) add([]);
 
   for (const type of ATTACK_TYPES) {
-    if (DECIMAL_COMMA.test(draft[type])) {
+    if ((type === "jpeg" ? ZERO_DECIMAL_COMMA : ANY_DECIMAL_COMMA).test(draft[type])) {
       errors.push(`${ATTACK_INFO[type].name}: ${DECIMAL_COMMA_ERROR}`);
       continue;
     }
@@ -205,7 +208,7 @@ export function buildScenarios(draft: ScenarioDraft): BuiltScenarios {
     let ok = true;
     chain.steps.forEach((step, s) => {
       const text = step.value.trim();
-      const attack = text === "" ? null : attackOf(step.type, Number(text));
+      const attack = PLAIN_NUMBER.test(text) ? attackOf(step.type, Number(text)) : null;
       if (attack) steps.push(attack);
       else {
         ok = false;
@@ -296,12 +299,12 @@ export function imageRefusal(image: { width: number; height: number }): string |
     return `Too small: the shorter side must be at least ${EXPERIMENT_MIN_SIDE} px for SSIM.`;
   }
   if (image.width * image.height > EXPERIMENT_MAX_PIXELS) {
-    return `Too large: experiments take at most ${EXPERIMENT_MAX_PIXELS.toLocaleString()} pixels (1024 × 1024).`;
+    return `Too large: experiments take at most ${EXPERIMENT_MAX_PIXELS.toLocaleString()} pixels (about 1 megapixel).`;
   }
   return null;
 }
 
-/** The method that holds least in mode A, which caps the message every method must fit. */
+/** The method that holds least in "Compare methods", which caps the message every method must fit. */
 export function modeACapacity(
   width: number,
   height: number,

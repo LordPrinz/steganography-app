@@ -27,6 +27,13 @@ describe("parseNumberList", () => {
   test("reports tokens that are not numbers", () => {
     expect(parseNumberList("90, abc, 5x")).toEqual({ values: [90], invalid: ["abc", "5x"] });
   });
+  test("rejects hex, exponent, signed and infinite forms", () => {
+    expect(parseNumberList("0x10 1e1 -5 +5 Infinity 5.")).toEqual({
+      values: [5],
+      invalid: ["0x10", "1e1", "-5", "+5", "Infinity"],
+    });
+    expect(parseNumberList(".5 0.5")).toEqual({ values: [0.5, 0.5], invalid: [] });
+  });
   test("empty text is an empty list", () => {
     expect(parseNumberList("  ")).toEqual({ values: [], invalid: [] });
   });
@@ -217,6 +224,21 @@ describe("decimal comma", () => {
     };
     const built = buildScenarios({ ...emptyDraft(), baseline: false, chains: [chain] });
     expect(built.errors[0]).toContain("use a dot as the decimal separator");
+  });
+  test("1,5 in a blur or resize list asks for a dot, but spaced lists work", () => {
+    for (const type of ["blur", "resize"] as const) {
+      const built = buildScenarios({ ...emptyDraft(), baseline: false, [type]: "1,5" });
+      expect(built.errors[0]).toContain("use a dot as the decimal separator");
+    }
+    expect(buildScenarios({ ...emptyDraft(), baseline: false, blur: "1, 2" }).errors).toEqual([]);
+  });
+  test("a chain step like 1e1 or 0x10 is not accepted as a number", () => {
+    for (const value of ["1e1", "0x10"]) {
+      const chain = { ...newChain(), steps: [{ ...newStep(), type: "blur" as const, value }] };
+      const built = buildScenarios({ ...emptyDraft(), baseline: false, chains: [chain] });
+      expect(built.scenarios).toEqual([]);
+      expect(built.errors.length).toBeGreaterThan(0);
+    }
   });
   test("ordinary comma lists still work", () => {
     expect(buildScenarios({ ...emptyDraft(), baseline: false, jpeg: "90,75" }).errors).toEqual([]);

@@ -10,10 +10,14 @@ import { useApiQuery } from "@/hooks/use-api-query.ts";
  */
 export function usePickedImage(initialImageId: string | null) {
   const [picked, setPicked] = useState<ImageMeta | null | undefined>(undefined);
-  const initial = useApiQuery(`/api/v1/images/${initialImageId}`, ImageDetail, {
-    enabled: initialImageId !== null && picked === undefined,
-    retry: false,
-  });
+  const initial = useApiQuery(
+    `/api/v1/images/${encodeURIComponent(initialImageId ?? "")}`,
+    ImageDetail,
+    {
+      enabled: initialImageId !== null && picked === undefined,
+      retry: false,
+    },
+  );
   const usingInitial = picked === undefined && initialImageId !== null;
 
   return {
