@@ -5,40 +5,23 @@ import { useId } from "react";
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { NativeSelect } from "@/components/ui/native-select.tsx";
-import { defaultSelection, METHOD_INFO, selectionError } from "@/lib/methods.ts";
-
-type Ecc = MethodSelection["ecc"];
-
-const ECC_OPTIONS = ["none", "hamming74", "repetition-3", "repetition-5", "repetition-7"] as const;
-type EccOption = (typeof ECC_OPTIONS)[number];
-
-const ECC_LABEL: Record<EccOption, string> = {
-  none: "None",
-  hamming74: "Hamming (7,4) — rate 4/7",
-  "repetition-3": "Repetition ×3",
-  "repetition-5": "Repetition ×5",
-  "repetition-7": "Repetition ×7",
-};
-
-function eccOption(ecc: Ecc): EccOption {
-  if (!ecc) return "none";
-  if (ecc.code === "hamming74") return "hamming74";
-  const option = `repetition-${ecc.factor}`;
-  return (ECC_OPTIONS as readonly string[]).includes(option) ? (option as EccOption) : "none";
-}
-
-function eccFromOption(option: EccOption): Ecc {
-  if (option === "none") return undefined;
-  if (option === "hamming74") return { code: "hamming74" };
-  return { code: "repetition", factor: Number(option.split("-")[1]) };
-}
+import {
+  ECC_LABEL,
+  ECC_OPTIONS,
+  type EccOption,
+  eccFromOption,
+  eccOption,
+  METHOD_INFO,
+  selectionError,
+  switchMethod,
+} from "@/lib/methods.ts";
 
 /** Number input value as a number; an empty field becomes NaN, which validation then reports. */
 const num = (value: string) => (value.trim() === "" ? Number.NaN : Number(value));
 
 /**
  * Parameters of one method (and optionally the method itself), plus the error-correcting code. The
- * value always keeps its method id; switching method resets the parameters to that method's defaults.
+ * value always keeps its method id; switching method resets the parameters to that method's defaults but keeps the code.
  */
 export function MethodFields({
   value,
@@ -64,7 +47,7 @@ export function MethodFields({
             id={`${id}-method`}
             value={value.id}
             disabled={disabled}
-            onChange={(e) => onChange(defaultSelection(e.target.value as StegoMethod))}
+            onChange={(e) => onChange(switchMethod(value, e.target.value as StegoMethod))}
           >
             {methods.map((m) => (
               <option key={m} value={m}>

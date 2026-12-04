@@ -212,11 +212,11 @@ const TYPE_LABEL: Record<OperationType, string> = {
   experiment: "Experiment",
 };
 
-/** Where an entry's own view lives; experiments have none yet. */
+/** Where an entry's own view lives. */
 function operationHref(op: OperationListItem): string | null {
   if (op.type === "encode") return `/encode?operation=${op.id}`;
   if (op.type === "decode") return `/decode?operation=${op.id}`;
-  return null;
+  return `/lab?experiment=${op.id}`;
 }
 
 function HistoryRow({ operation: op }: { operation: OperationListItem }) {

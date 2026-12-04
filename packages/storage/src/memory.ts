@@ -1,6 +1,6 @@
 import { assertImageKey, assertPresignTtl, type ObjectStore } from "./store.ts";
 
-/** In-process store for tests. Presigned URLs use a fake scheme and cannot be fetched. */
+/** In-process store for tests. Presigned URLs point at a reserved host and cannot be fetched. */
 export function createMemoryObjectStore(): ObjectStore {
   const objects = new Map<string, Uint8Array>();
   return {
@@ -19,7 +19,7 @@ export function createMemoryObjectStore(): ObjectStore {
     async presignGet(key, ttlSeconds) {
       assertImageKey(key);
       assertPresignTtl(ttlSeconds);
-      return `memory://objects/${key}?expires=${ttlSeconds}`;
+      return `http://memory.invalid/objects/${key}?expires=${ttlSeconds}`;
     },
     async ping() {
       return true;

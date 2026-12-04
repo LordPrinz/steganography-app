@@ -29,6 +29,10 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+  /* Lab series: Okabe-Ito blue, vermillion and bluish green, safe for the common colour-vision deficiencies. */
+  --lab-1: oklch(0.52 0.13 245);
+  --lab-2: oklch(0.58 0.18 45);
+  --lab-3: oklch(0.58 0.12 170);
   --radius: 0.625rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
@@ -108,6 +112,9 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+  --lab-1: oklch(0.75 0.11 235);
+  --lab-2: oklch(0.78 0.15 70);
+  --lab-3: oklch(0.72 0.14 165);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
