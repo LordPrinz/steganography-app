@@ -58,21 +58,21 @@ http://localhost:8080 instead (Caddy in front of Next sets the client IP; see `d
 
 ## Scripts
 
-| Command                       | What it does                                                                                |
-| ----------------------------- | ------------------------------------------------------------------------------------------- |
-| `bun run dev`                 | api + worker + web in watch mode                                                            |
-| `bun run check` / `check:fix` | Biome lint + format                                                                         |
-| `bun run typecheck`           | `tsc` in every workspace                                                                    |
-| `bun test`                    | all tests (DB / Redis / S3 tests need `TEST_DATABASE_URL` / `TEST_REDIS_URL` / `TEST_S3_*`) |
-| `bun run build`               | production build of the web app                                                             |
-| `bun run e2e`                 | Playwright happy path (`tools/e2e`); needs `bun run infra:up` and `bun run db:migrate`      |
-| `bun run db:new <name>`       | new empty migration `packages/db/migrations/NNNN_<name>.sql`                                |
-| `bun run db:migrate`          | apply migrations                                                                            |
-| `bun run native:build`        | rebuild the C kernels (`packages/native/build/`)                                            |
-| `bun run native:sanitize`     | run the C kernels under ASan + UBSan                                                        |
-| `bun run bench <images…>`     | robustness matrix to a table, `--csv`/`--json` for rows; `--help`, `--preset koch-zhao`     |
-| `bun run native:bench`        | benchmark TS vs TinyCC vs `-O3` on a 12 MP image                                            |
-| `bun run native:format`       | format the C sources (clang-format 19.1.7 through `pipx`)                                   |
+| Command                       | What it does                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `bun run dev`                 | api + worker + web in watch mode                                                                        |
+| `bun run check` / `check:fix` | Biome lint + format                                                                                     |
+| `bun run typecheck`           | `tsc` in every workspace                                                                                |
+| `bun test`                    | all tests (DB / Redis / S3 tests need `TEST_DATABASE_URL` / `TEST_REDIS_URL` / `TEST_S3_*`)             |
+| `bun run build`               | production build of the web app                                                                         |
+| `bun run e2e`                 | Playwright happy path (`tools/e2e`); needs `infra:up`, `db:migrate`, one-time `bunx playwright install` |
+| `bun run db:new <name>`       | new empty migration `packages/db/migrations/NNNN_<name>.sql`                                            |
+| `bun run db:migrate`          | apply migrations                                                                                        |
+| `bun run native:build`        | rebuild the C kernels (`packages/native/build/`)                                                        |
+| `bun run native:sanitize`     | run the C kernels under ASan + UBSan                                                                    |
+| `bun run bench <images…>`     | robustness matrix to a table, `--csv`/`--json` for rows; `--help`, `--preset koch-zhao`                 |
+| `bun run native:bench`        | benchmark TS vs TinyCC vs `-O3` on a 12 MP image                                                        |
+| `bun run native:format`       | format the C sources (clang-format 19.1.7 through `pipx`)                                               |
 
 ### End-to-end test
 
@@ -82,5 +82,5 @@ auto), lab mode A and the history. It needs the Docker services, a migrated data
 with `bunx playwright install chromium` in `tools/e2e`.
 
 Sign-ups are limited to 5 an hour per client IP. The test sends its own `X-Client-IP`, which the API only believes
-from `TRUSTED_PROXIES` (set in `.env.example`). Without it, wait out the limit or delete the `stego:ratelimit:register-ip:*`
+from `TRUSTED_PROXIES` (set in `.env.example`). Without `TRUSTED_PROXIES`, wait out the limit or delete the `stego:ratelimit:register-ip:*`
 keys in Redis.

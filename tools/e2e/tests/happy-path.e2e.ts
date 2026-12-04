@@ -66,6 +66,7 @@ test("sign up, encode, download, decode, run the lab and find it all in the hist
     await page.goto("/lab");
     await picker.setInputFiles(cover);
     await expect(page.getByAltText("Selected")).toBeVisible();
+    await expect(page.getByRole("radio", { name: /Compare methods/ })).toBeChecked();
     await message.fill("lab message");
     await page.getByRole("button", { name: "Run experiment" }).click();
     await expect(page).toHaveURL(/\/lab\?experiment=/);
@@ -81,12 +82,13 @@ test("sign up, encode, download, decode, run the lab and find it all in the hist
       .getByRole("listitem")
       .filter({ has: page.getByRole("link", { name: /Details/ }) });
     await expect(rows).toHaveCount(4);
-    await expect(rows.filter({ hasText: "Encode" })).toHaveCount(1);
-    const decodes = rows.filter({ hasText: "Decode" });
+    const ofType = (label: string) => rows.filter({ has: page.getByText(label, { exact: true }) });
+    await expect(ofType("Encode")).toHaveCount(1);
+    const decodes = ofType("Decode");
     await expect(decodes).toHaveCount(2);
     await expect(decodes.filter({ has: page.getByText("LSB", { exact: true }) })).toHaveCount(1);
     await expect(decodes.filter({ has: page.getByText("Auto", { exact: true }) })).toHaveCount(1);
-    await expect(rows.filter({ hasText: "Experiment" })).toHaveCount(1);
+    await expect(ofType("Experiment")).toHaveCount(1);
     for (const row of await rows.all()) await expect(row).toContainText("Succeeded");
   });
 });

@@ -1,3 +1,4 @@
+// Hand-rolled CRC32 and PNG writer: Playwright runs on Node, so there is no Bun.hash or Bun.Image here.
 import { deflateSync } from "node:zlib";
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
