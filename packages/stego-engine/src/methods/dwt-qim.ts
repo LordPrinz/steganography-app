@@ -5,6 +5,7 @@ import {
   dwtQimEmbed,
   dwtQimExtract,
 } from "@stego/native";
+import { CoverUnsuitableError } from "../errors.ts";
 import { type ConfiguredMethod, MethodId } from "../types.ts";
 
 export type { DwtQimParams };
@@ -31,10 +32,11 @@ export function dwtQim(params: DwtQimParams): ConfiguredMethod {
     embed(image, bits) {
       const { image: stego, failed } = dwtQimEmbed(image, params, bits);
       if (failed > 0) {
-        throw new Error(`${failed} of ${bits.length} bits cannot survive rounding to 8-bit pixels`);
+        throw new CoverUnsuitableError(failed, bits.length);
       }
       return stego;
     },
     extract: (image, bitCount) => dwtQimExtract(image, params, bitCount),
+    slotBlocks: (width) => ({ size: 2 ** params.level, columns: width >> params.level }),
   };
 }

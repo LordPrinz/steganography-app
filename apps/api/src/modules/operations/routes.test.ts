@@ -213,7 +213,7 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
           return base.set(key, value, ttlMs);
         },
         del: (key: string) => {
-          removed.push(key);
+          if (key.endsWith(":message")) removed.push(key);
           return base.del(key);
         },
       };
@@ -363,6 +363,34 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
   });
 
   describe("decode", () => {
+    test("a key: accepted when active, key_invalid (400) when unknown, key_revoked (403) after revoke", async () => {
+      const { ann, image, handoff, encode } = await start();
+      const issued = (await (await ann.postJson("/keys", {})).json()) as { key: string };
+      const decode = (key: string) =>
+        ann.postJson("/operations/decode", { imageId: image.id, method: "auto", key });
+
+      const ok = await decode(issued.key);
+      expect(ok.status).toBe(202);
+      const { id } = OperationAccepted.parse(await ok.json());
+      expect(await handoff.getKey(id)).not.toBeNull();
+      const got = await (await ann.request("GET", `/operations/${id}`)).text();
+      expect(got).not.toContain(issued.key.slice(3));
+      expect(JSON.parse(got).params).toEqual({ method: "auto", keyed: true });
+
+      const keyed = await encode(ann, { key: issued.key });
+      expect(keyed.status).toBe(202);
+
+      const unknown = await decode(`sk_${"A".repeat(43)}`);
+      expect(unknown.status).toBe(400);
+      expect(await errorCode(unknown)).toBe("key_invalid");
+      expect((await decode("not-a-key")).status).toBe(400);
+
+      expect((await ann.request("DELETE", "/keys/active")).status).toBe(204);
+      const revoked = await decode(issued.key);
+      expect(revoked.status).toBe(403);
+      expect(await errorCode(revoked)).toBe("key_revoked");
+    });
+
     test("accepts one method or auto", async () => {
       const { ann, image } = await start();
       for (const [method, expected] of [

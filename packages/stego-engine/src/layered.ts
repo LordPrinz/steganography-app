@@ -1,4 +1,5 @@
 import { CapacityExceededError, capacity, hide, reveal } from "./codec.ts";
+import { CoverUnsuitableError } from "./errors.ts";
 import { type ConfiguredMethod, MethodId, type RgbaImage } from "./types.ts";
 
 /** One message and the configured method that hides it. */
@@ -66,6 +67,9 @@ export function hideLayered(image: RgbaImage, layers: readonly Layer[]): RgbaIma
     try {
       stego = hide(stego, message, method);
     } catch (error) {
+      if (error instanceof CoverUnsuitableError) {
+        throw new CoverUnsuitableError(error.failed, error.total, index, error);
+      }
       if (!(error instanceof CapacityExceededError)) throw error;
       throw new CapacityExceededError(error.needed, error.available, index);
     }

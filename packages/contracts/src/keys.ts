@@ -1,8 +1,12 @@
 import { z } from "zod";
 
+/** The key as a user presents it: `sk_` and the base64url of 32 bytes (canonical last character). */
+export const RawKey = z.string().regex(/^sk_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
+export type RawKey = z.infer<typeof RawKey>;
+
 /** A freshly issued key. `key` is the only time the raw key leaves the server. */
 export const IssuedKey = z.object({
-  key: z.string().regex(/^sk_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/),
+  key: RawKey,
   fingerprint: z.string().regex(/^[0-9a-f]{8}$/),
   createdAt: z.iso.datetime(),
 });

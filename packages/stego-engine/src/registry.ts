@@ -1,6 +1,7 @@
 import { type ErrorCorrectingCode, withErrorCorrection } from "./ecc/code.ts";
 import { hamming74 } from "./ecc/hamming74.ts";
 import { repetition } from "./ecc/repetition.ts";
+import { keyed } from "./keyed/keyed.ts";
 import { type DwtQimParams, dwtQim } from "./methods/dwt-qim.ts";
 import { type KochZhaoParams, kochZhao } from "./methods/koch-zhao.ts";
 import { type LsbParams, lsb } from "./methods/lsb.ts";
@@ -31,10 +32,16 @@ const CODES: Codes = {
 
 /**
  * Builds the configured method a selection names. Throws `RangeError` for parameters the method
- * rejects. A new method is one entry in `METHODS`.
+ * rejects. A new method is one entry in `METHODS`. With a `key` the raw method is wrapped by
+ * `keyed` first and the error-correcting code goes on top, so coded bits are the ones shuffled
+ * (ADR 10); throws `InvalidKeyError` for a key that is not 32 bytes.
  */
-export function createMethod({ id, params, ecc }: MethodSelection): ConfiguredMethod {
-  const method = (METHODS[id] as (params: unknown) => ConfiguredMethod)(params);
+export function createMethod(
+  { id, params, ecc }: MethodSelection,
+  key?: Uint8Array,
+): ConfiguredMethod {
+  const raw = (METHODS[id] as (params: unknown) => ConfiguredMethod)(params);
+  const method = key ? keyed(raw, key) : raw;
   if (!ecc) return method;
   const code = (CODES[ecc.code] as (ecc: EccSelection) => ErrorCorrectingCode)(ecc);
   return withErrorCorrection(method, code);

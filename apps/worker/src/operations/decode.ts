@@ -6,7 +6,7 @@ import {
   type MethodSelection,
 } from "@stego/contracts";
 import { type ImageRepository, JobError } from "@stego/db";
-import { capacity, createMethod, MAX_MESSAGE_BYTES, reveal } from "@stego/engine";
+import { capacity, createMethod, InvalidKeyError, MAX_MESSAGE_BYTES, reveal } from "@stego/engine";
 import type { ObjectStore } from "@stego/storage";
 import type { JobHandler } from "../handlers.ts";
 import { loadSource } from "./source.ts";
@@ -32,6 +32,7 @@ export function createDecodeHandler(deps: DecodeDeps): JobHandler {
           ? params.data.method
           : [params.data.method];
 
+    const key = params.data.keyed ? await context.key() : undefined;
     const source = await loadSource({ ...deps, allowVariant: true }, operation);
     const attempts: DecodeAttempt[] = [];
     const found: Record<string, string> = {};
@@ -39,9 +40,10 @@ export function createDecodeHandler(deps: DecodeDeps): JobHandler {
       context.signal.throwIfAborted();
       let method: ReturnType<typeof createMethod>;
       try {
-        method = createMethod(selection);
+        method = createMethod(selection, key);
       } catch (error) {
-        if (error instanceof RangeError) throw new JobError("invalid_params", { cause: error });
+        if (error instanceof RangeError || error instanceof InvalidKeyError)
+          throw new JobError("invalid_params", { cause: error });
         throw error;
       }
       // The codec reads the header first and the rest only for a plausible frame; count what it asked for.

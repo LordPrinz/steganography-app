@@ -60,6 +60,7 @@ describe("requestErrorMessage", () => {
 test("jobErrorMessage maps codes and names the failed layer", () => {
   expect(jobErrorMessage("message_expired")).toMatch(/expired/);
   expect(jobErrorMessage("layer_conflict", 2)).toMatch(/^Layer 3: /);
+  expect(jobErrorMessage("cover_unsuitable", 0)).toMatch(/^Layer 1: .*black or white/);
   expect(jobErrorMessage("something_new")).toBe("The job failed. Try again.");
   expect(jobErrorMessage(null)).toBe("The job failed. Try again.");
 });

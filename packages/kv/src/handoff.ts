@@ -26,7 +26,14 @@ export interface MessageHandoff {
   putMessages(operationId: string, messages: readonly string[], ttlMs?: number): Promise<void>;
   /** Worker, inbound: null once the messages expired or were deleted. */
   getMessages(operationId: string): Promise<string[] | null>;
-  /** Worker: drops the messages once the job is in a final state. */
+  /**
+   * API, inbound: leaves the raw 32-byte user key of a keyed operation for the worker (ADR 10), under
+   * `op:{id}:key` with the message's TTL. Rejects any other length. Same authorisation rule as the messages.
+   */
+  putKey(operationId: string, key: Uint8Array, ttlMs?: number): Promise<void>;
+  /** Worker, inbound: null once the key expired or was deleted, or when the stored value is not a 32-byte key. */
+  getKey(operationId: string): Promise<Uint8Array | null>;
+  /** Drops the messages and the key once the job is in a final state, or was never created. */
   deleteMessage(operationId: string): Promise<void>;
   /** Worker, outbound: leaves what a decode found, by method id, for the user to fetch. */
   putRevealed(operationId: string, revealed: RevealedMessages, ttlMs?: number): Promise<void>;
@@ -73,8 +80,11 @@ function parse<T>(raw: string | null, valid: (value: unknown) => value is T): T 
   }
 }
 
+const KEY_BYTES = 32;
+
 export function createMessageHandoff(kv: KeyValueStore): MessageHandoff {
   const messageKey = (id: string) => `op:${id}:message`;
+  const userKey = (id: string) => `op:${id}:key`;
   const revealedKey = (id: string) => `op:${id}:revealed`;
 
   return {
@@ -88,7 +98,21 @@ export function createMessageHandoff(kv: KeyValueStore): MessageHandoff {
     async getMessages(operationId) {
       return parse(await kv.get(messageKey(operationId)), isMessages);
     },
-    deleteMessage: (operationId) => kv.del(messageKey(operationId)),
+    async putKey(operationId, key, ttlMs = MESSAGE_TTL_MS) {
+      if (key.length !== KEY_BYTES) throw new RangeError(`A key is ${KEY_BYTES} bytes`);
+      await kv.set(userKey(operationId), Buffer.from(key).toString("base64url"), ttlMs);
+    },
+    async getKey(operationId) {
+      const raw = await kv.get(userKey(operationId));
+      if (raw === null) return null;
+      const key = Buffer.from(raw, "base64url");
+      return key.length === KEY_BYTES && key.toString("base64url") === raw
+        ? new Uint8Array(key)
+        : null;
+    },
+    async deleteMessage(operationId) {
+      await Promise.all([kv.del(messageKey(operationId)), kv.del(userKey(operationId))]);
+    },
     async putRevealed(operationId, revealed, ttlMs = REVEALED_TTL_MS) {
       for (const message of Object.values(revealed)) assertSize(message);
       await kv.set(revealedKey(operationId), JSON.stringify(revealed), ttlMs);

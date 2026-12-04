@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { DwtQimParams } from "@stego/native";
 import { hide, reveal } from "../codec.ts";
+import { CoverUnsuitableError } from "../errors.ts";
 import { noiseImage } from "../testing/images.ts";
 import { describeMethodContract } from "../testing/method-contract.ts";
 import { MethodId } from "../types.ts";
@@ -72,5 +73,26 @@ describe("dwtQim", () => {
       ok: true,
       message: "hello world",
     });
+  });
+});
+
+describe("saturated cover", () => {
+  test("a cover whose clamped pixels cannot hold a bit throws CoverUnsuitableError", () => {
+    // Alternating black and white columns: a horizontal-detail coefficient cannot be moved down.
+    const data = new Uint8ClampedArray(64 * 64 * 4);
+    for (let i = 0; i < 64 * 64; i++) {
+      const v = i & 1 ? 255 : 0;
+      data.set([v, v, v, 255], i * 4);
+    }
+    const method = dwtQim({ band: "HL", level: 1, step: 24 });
+    const error = (() => {
+      try {
+        method.embed({ width: 64, height: 64, data }, new Uint8Array(32));
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(CoverUnsuitableError);
+    expect((error as CoverUnsuitableError).layer).toBeUndefined();
   });
 });

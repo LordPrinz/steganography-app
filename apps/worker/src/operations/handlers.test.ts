@@ -100,9 +100,16 @@ function fixture() {
   }
 
   const revealed: Record<string, string>[] = [];
-  function context(message: string | string[] | null = SECRET): JobContext {
+  function context(
+    message: string | string[] | null = SECRET,
+    key: Uint8Array | null = null,
+  ): JobContext {
     return {
       signal: new AbortController().signal,
+      key: async () => {
+        if (key === null) throw new JobError("key_expired");
+        return key;
+      },
       messages: async () => {
         if (message === null) throw new JobError("message_expired");
         return Array.isArray(message) ? message : [message];
@@ -361,6 +368,68 @@ describe("encode handler", () => {
       ),
     ).toBe("timeout");
     expect(f.puts).toEqual([]);
+  });
+});
+
+describe("keyed jobs", () => {
+  const KEY = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+  const OTHER_KEY = Uint8Array.from({ length: 32 }, (_, i) => 100 + i);
+
+  async function keyedStego(f: ReturnType<typeof fixture>, layer: Record<string, unknown>) {
+    const source = await f.addImage();
+    const result = (await createEncodeHandler(f)(
+      f.job("encode", source.id, { layers: [layer], keyed: true }),
+      f.context(SECRET, KEY),
+    )) as EncodeResult;
+    expect(result.layers[0]?.messageBytes).toBe(new TextEncoder().encode(SECRET).length);
+    return (f.attached.at(-1) as [string, string])[1];
+  }
+
+  test("a keyed encode is revealed only with the same key, by a chosen method and by auto", async () => {
+    const f = fixture();
+    const id = await keyedStego(f, lsb);
+    const decode = createDecodeHandler(f);
+
+    await decode(f.job("decode", id, { method: lsb, keyed: true }), f.context(SECRET, KEY));
+    expect(f.revealed).toEqual([{ lsb: SECRET }]);
+    f.revealed.length = 0;
+    await decode(f.job("decode", id, { method: "auto", keyed: true }), f.context(SECRET, KEY));
+    expect(f.revealed).toEqual([{ lsb: SECRET }]);
+    f.revealed.length = 0;
+
+    for (const [params, key] of [
+      [{ method: lsb, keyed: true }, OTHER_KEY],
+      [{ method: lsb }, null],
+      [{ method: "auto", keyed: true }, OTHER_KEY],
+    ] as const) {
+      const result = (await decode(
+        f.job("decode", id, params),
+        f.context(SECRET, key),
+      )) as DecodeResult;
+      expect(result.detected).toBeNull();
+    }
+    expect(f.revealed).toEqual([]);
+  });
+
+  test("a keyed job without its key fails for good with key_expired", async () => {
+    const f = fixture();
+    const source = await f.addImage();
+    expect(
+      await code(
+        createEncodeHandler(f)(
+          f.job("encode", source.id, { layers: [lsb], keyed: true }),
+          f.context(SECRET, null),
+        ),
+      ),
+    ).toBe("key_expired");
+    expect(
+      await code(
+        createDecodeHandler(f)(
+          f.job("decode", source.id, { method: lsb, keyed: true }),
+          f.context(SECRET, null),
+        ),
+      ),
+    ).toBe("key_expired");
   });
 });
 

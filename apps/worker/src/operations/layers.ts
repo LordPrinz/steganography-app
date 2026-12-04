@@ -3,19 +3,29 @@ import { JobError } from "@stego/db";
 import {
   CapacityExceededError,
   type ConfiguredMethod,
+  CoverUnsuitableError,
   createMethod,
   hideLayered,
+  InvalidKeyError,
   LayerConflictError,
   type RgbaImage,
 } from "@stego/engine";
 
-/** Builds the methods of a job's selections; parameters the engine rejects fail the job for good. */
-export function buildMethods(selections: readonly MethodSelection[]): ConfiguredMethod[] {
+/**
+ * Builds the methods of a job's selections, keyed when the job has a user key (ADR 10); parameters or a
+ * key the engine rejects fail the job for good.
+ */
+export function buildMethods(
+  selections: readonly MethodSelection[],
+  key?: Uint8Array,
+): ConfiguredMethod[] {
   return selections.map((selection) => {
     try {
-      return createMethod(selection);
+      return createMethod(selection, key);
     } catch (error) {
-      if (error instanceof RangeError) throw new JobError("invalid_params", { cause: error });
+      if (error instanceof RangeError || error instanceof InvalidKeyError) {
+        throw new JobError("invalid_params", { cause: error });
+      }
       throw error;
     }
   });
@@ -23,8 +33,9 @@ export function buildMethods(selections: readonly MethodSelection[]): Configured
 
 /**
  * Hides every layer in one image (`hideLayered`; the engine fixes the order). A message that does not
- * fit, or a layer that does not survive the others, fails the job for good with `capacity_exceeded` or
- * `layer_conflict`; the error carries the index of the layer in the request, never the message.
+ * fit, or a layer that does not survive the others, fails the job for good with `capacity_exceeded`,
+ * `layer_conflict`, or `cover_unsuitable` (a cover whose clamped pixels a method cannot embed into). The
+ * error carries the index of the layer in the request, never the message.
  */
 export function hideAll(
   cover: RgbaImage,
@@ -44,6 +55,9 @@ export function hideAll(
     }
     if (error instanceof LayerConflictError) {
       throw new JobError("layer_conflict", reportLayer ? { layer: error.layer } : undefined);
+    }
+    if (error instanceof CoverUnsuitableError) {
+      throw new JobError("cover_unsuitable", reportLayer ? { layer: error.layer } : undefined);
     }
     throw error;
   }

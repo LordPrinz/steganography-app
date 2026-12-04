@@ -7,6 +7,7 @@ import type {
   OperationRow,
   OperationView,
 } from "@stego/db";
+import { createMemoryUserKeyRepository } from "@stego/db/testing";
 import { createMethod } from "@stego/engine";
 import {
   createMemoryStore,
@@ -15,12 +16,15 @@ import {
   type KeyValueStore,
 } from "@stego/kv";
 import type { ImageService } from "../images/service.ts";
+import { createKeyService } from "../keys/service.ts";
 import {
   createOperationService,
   ExperimentImageTooLargeError,
   ExperimentImageTooSmallError,
+  KeyRejectedError,
   MessageTooLargeError,
   OperationActiveError,
+  type OperationServiceDeps,
   SourceNotFoundError,
   TooManyActiveOperationsError,
   TooManyVariantsError,
@@ -30,6 +34,7 @@ const USER = crypto.randomUUID();
 const OTHER = crypto.randomUUID();
 const IMAGE_ID = crypto.randomUUID();
 const silent = { error: () => {} };
+const allowKeys = { verifyUserKey: async () => ({ ok: true as const, keyId: "k" }) };
 
 const image = { id: IMAGE_ID, user_id: USER, width: 64, height: 64 } as ImageRow;
 
@@ -60,12 +65,15 @@ function setup({
   listed = [] as OperationView[],
   source = image,
   now = undefined as (() => number) | undefined,
+  keys = allowKeys as OperationServiceDeps["keys"],
 } = {}) {
   const events: string[] = [];
+  const created: NewOperation[] = [];
   let lookups = 0;
   const operations: OperationRepository = {
     async createWithJob(op, limit) {
       events.push("create");
+      created.push(op);
       const row = await create();
       if (row) events.push("committed");
       return row && { ...row, id: op.id, ...limit };
@@ -90,6 +98,7 @@ function setup({
     },
     imageUrls,
     handoff: createMessageHandoff(kv),
+    keys,
     wake: { notify: async () => void events.push("notify") },
     kv,
     progress: createProgressStore(kv),
@@ -97,7 +106,14 @@ function setup({
     now,
     log: silent,
   });
-  return { service, events, kv, lookups: () => lookups, handoff: createMessageHandoff(kv) };
+  return {
+    service,
+    events,
+    kv,
+    created,
+    lookups: () => lookups,
+    handoff: createMessageHandoff(kv),
+  };
 }
 
 describe("wake-up", () => {
@@ -361,6 +377,7 @@ describe("experiment", () => {
       images: { findOwned: async () => big },
       imageUrls: { get: async () => null },
       handoff: createMessageHandoff(createMemoryStore()),
+      keys: allowKeys,
       wake: { notify: async () => {} },
       kv: createMemoryStore(),
       progress: createProgressStore(createMemoryStore()),
@@ -394,6 +411,7 @@ describe("experiment", () => {
       images: { findOwned: async () => image },
       imageUrls: { get: async () => null },
       handoff: createMessageHandoff(createMemoryStore()),
+      keys: allowKeys,
       wake: { notify: async () => {} },
       kv: createMemoryStore(),
       progress: createProgressStore(createMemoryStore()),
@@ -580,5 +598,83 @@ describe("experiment", () => {
     await expect(service.experiment(USER, lsbB([[]]))).rejects.toThrow(
       ExperimentImageTooSmallError,
     );
+  });
+});
+
+describe("keyed operations", () => {
+  async function withKey() {
+    const keyService = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const issued = await keyService.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    return { keyService, raw: issued.key.key };
+  }
+
+  test("encode hands the key to Redis only and records just keyed: true", async () => {
+    const { keyService, raw } = await withKey();
+    const ctx = setup({ keys: keyService });
+    const accepted = await ctx.service.encode(USER, {
+      imageId: IMAGE_ID,
+      layers: [{ method: MethodSelection.parse({ id: "lsb" }), message: "secret" }],
+      key: raw,
+    });
+    const stored = await ctx.handoff.getKey(accepted.id);
+    expect(stored && Buffer.from(stored).toString("base64url")).toBe(raw.slice(3));
+    expect(ctx.created[0]?.params).toMatchObject({ keyed: true });
+    expect(JSON.stringify(ctx.created)).not.toContain(raw.slice(3));
+  });
+
+  test("decode hands over the key without messages; an unkeyed request leaves no key", async () => {
+    const { keyService, raw } = await withKey();
+    const ctx = setup({ keys: keyService });
+    const keyed = await ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto", key: raw });
+    expect(await ctx.handoff.getKey(keyed.id)).not.toBeNull();
+    expect(await ctx.handoff.getMessages(keyed.id)).toBeNull();
+    expect(ctx.created[0]?.params).toEqual({ method: "auto", keyed: true });
+    const plain = await ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto" });
+    expect(await ctx.handoff.getKey(plain.id)).toBeNull();
+    expect(ctx.created[1]?.params).toEqual({ method: "auto" });
+  });
+
+  test("refuses another user's, an unknown and a revoked key before queuing anything", async () => {
+    const { keyService, raw } = await withKey();
+    const ctx = setup({ keys: keyService });
+    const request = (key: string) => ({ imageId: IMAGE_ID, method: "auto" as const, key });
+    await expect(ctx.service.decode(OTHER, request(raw))).rejects.toMatchObject({
+      code: "key_invalid",
+    });
+    await expect(ctx.service.decode(USER, request(`sk_${"A".repeat(43)}`))).rejects.toBeInstanceOf(
+      KeyRejectedError,
+    );
+    await keyService.revoke(USER);
+    await expect(ctx.service.decode(USER, request(raw))).rejects.toMatchObject({
+      code: "key_revoked",
+    });
+    expect(ctx.created).toEqual([]);
+  });
+
+  test("checks the key before looking at the image", async () => {
+    const { keyService } = await withKey();
+    const ctx = setup({ keys: keyService });
+    const missing = crypto.randomUUID();
+    const bad = `sk_${"A".repeat(43)}`;
+    await expect(
+      ctx.service.decode(USER, { imageId: missing, method: "auto", key: bad }),
+    ).rejects.toBeInstanceOf(KeyRejectedError);
+    await expect(
+      ctx.service.encode(USER, {
+        imageId: missing,
+        layers: [{ method: MethodSelection.parse({ id: "lsb" }), message: "x" }],
+        key: bad,
+      }),
+    ).rejects.toBeInstanceOf(KeyRejectedError);
+  });
+
+  test("drops the key when the operation is not created", async () => {
+    const { keyService, raw } = await withKey();
+    const ctx = setup({ keys: keyService, create: async () => null });
+    await expect(
+      ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto", key: raw }),
+    ).rejects.toBeInstanceOf(TooManyActiveOperationsError);
+    expect(await ctx.kv.get(`op:${(ctx.created[0] as NewOperation).id}:key`)).toBeNull();
   });
 });

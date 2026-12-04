@@ -1,4 +1,12 @@
-import { assertKochZhao, type DctPair, dctCapacityBits, dctEmbed, dctExtract } from "@stego/native";
+import {
+  assertKochZhao,
+  type DctPair,
+  dctCapacityBits,
+  dctEmbed,
+  dctExtract,
+  NativeKernelError,
+} from "@stego/native";
+import { CoverUnsuitableError } from "../errors.ts";
 import { type ConfiguredMethod, MethodId } from "../types.ts";
 
 export interface KochZhaoParams {
@@ -26,7 +34,18 @@ export function kochZhao({
   return {
     id: MethodId.DctKochZhao,
     capacityBits: (width, height) => dctCapacityBits(width, height),
-    embed: (image, bits) => dctEmbed(image, pair, strength, bits),
+    embed(image, bits) {
+      try {
+        return dctEmbed(image, pair, strength, bits);
+      } catch (error) {
+        // A block that cannot hold its bit after the margin doublings (clamped black or white).
+        if (error instanceof NativeKernelError && error.status === "embed-failed") {
+          throw new CoverUnsuitableError(1, bits.length, undefined, error);
+        }
+        throw error;
+      }
+    },
     extract: (image, bitCount) => dctExtract(image, pair, bitCount),
+    slotBlocks: (width) => ({ size: 8, columns: Math.floor(width / 8) }),
   };
 }

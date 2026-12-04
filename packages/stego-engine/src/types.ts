@@ -34,4 +34,11 @@ export interface ConfiguredMethod {
    * when `bitCount` exceeds `capacityBits`.
    */
   extract(image: RgbaImage, bitCount: number): Uint8Array;
+  /**
+   * Optional. Present when every bit slot owns a square pixel block of its own and a block's
+   * pixels never influence another slot: slot `i` is the `size` x `size` block at column
+   * `i % columns`, row `floor(i / columns)` of the block grid. A wrapper can then embed or read a
+   * few slots by moving just those blocks into a small image (see `keyed`).
+   */
+  slotBlocks?(width: number, height: number): { readonly size: number; readonly columns: number };
 }

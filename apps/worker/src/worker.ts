@@ -5,7 +5,7 @@ import type { JobContext, JobHandler, JobHandlers } from "./handlers.ts";
 export interface WorkerOptions {
   queue: Pick<JobQueue, "maxAttempts" | "claim" | "extend" | "complete" | "fail">;
   handlers: JobHandlers;
-  handoff: Pick<MessageHandoff, "getMessages" | "deleteMessage" | "putRevealed">;
+  handoff: Pick<MessageHandoff, "getMessages" | "getKey" | "deleteMessage" | "putRevealed">;
   /** The worker claims no job while this reports false (Redis down: jobs could not read their message). */
   ready?: () => Promise<boolean>;
   /** Sleep between polls when the queue is empty. */
@@ -34,11 +34,13 @@ type Outcome =
 const NO_RETRY = new Set([
   "timeout",
   "message_expired",
+  "key_expired",
   "source_missing",
   "invalid_image",
   "invalid_params",
   "capacity_exceeded",
   "layer_conflict",
+  "cover_unsuitable",
   "image_too_large",
   "image_too_small",
   "quota_exceeded",
@@ -91,6 +93,11 @@ export function createWorker({
         if (messages === null) throw new JobError("message_expired");
         return messages;
       },
+      async key() {
+        const key = await handoff.getKey(operationId);
+        if (key === null) throw new JobError("key_expired");
+        return key;
+      },
       reveal: (revealed) => handoff.putRevealed(operationId, revealed),
     });
     const abort = new AbortController();
@@ -130,7 +137,7 @@ export function createWorker({
     }
   }
 
-  // The message is kept across retries and dropped once the job can no longer run again. Losing the
+  // The message and the key are kept across retries and dropped once the job can no longer run again. Losing the
   // delete only leaves it to its TTL.
   async function discardMessage(job: ClaimedJob): Promise<void> {
     try {

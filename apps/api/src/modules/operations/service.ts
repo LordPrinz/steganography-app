@@ -10,6 +10,7 @@ import {
   type ExperimentParams,
   type ExperimentRequest,
   type ImageDetail,
+  type KeyErrorCode,
   type ListOperationsQuery,
   MAX_ACTIVE_OPERATIONS_PER_USER,
   MAX_EXPERIMENT_VARIANTS,
@@ -36,6 +37,8 @@ import type { KeyValueStore, MessageHandoff, ProgressStore, WakePublisher } from
 import { z } from "zod";
 import { encodeCursor } from "../../lib/cursor.ts";
 import type { ImageService } from "../images/service.ts";
+import { decodeKey } from "../keys/generate.ts";
+import type { KeyService } from "../keys/service.ts";
 
 /** The source image does not exist or belongs to someone else. */
 export class SourceNotFoundError extends Error {
@@ -60,6 +63,15 @@ export class MessageTooLargeError extends Error {
     readonly layer?: number,
   ) {
     super("Message does not fit in the image");
+  }
+}
+
+/** The presented key is not the caller's active key. The code is the API's error code. */
+export class KeyRejectedError extends Error {
+  override readonly name = "KeyRejectedError";
+
+  constructor(readonly code: KeyErrorCode) {
+    super("The key was not accepted");
   }
 }
 
@@ -107,9 +119,12 @@ export class OperationActiveError extends Error {
 }
 
 export interface OperationService {
-  /** Throws `SourceNotFoundError`, `InvalidMethodError`, `MessageTooLargeError` or `TooManyActiveOperationsError`. */
+  /**
+   * Throws `KeyRejectedError` (a `key` that is not the user's active key), `SourceNotFoundError`,
+   * `InvalidMethodError`, `MessageTooLargeError` or `TooManyActiveOperationsError`.
+   */
   encode(userId: string, request: EncodeRequest): Promise<OperationAccepted>;
-  /** Throws `SourceNotFoundError`, `InvalidMethodError` or `TooManyActiveOperationsError`. */
+  /** Throws `KeyRejectedError`, `SourceNotFoundError`, `InvalidMethodError` or `TooManyActiveOperationsError`. */
   decode(userId: string, request: DecodeRequest): Promise<OperationAccepted>;
   /**
    * Queues a robustness experiment. Throws `SourceNotFoundError`, `ExperimentImageTooLargeError`,
@@ -137,7 +152,12 @@ export interface OperationServiceDeps {
   images: Pick<ImageRepository, "findOwned">;
   /** Presigns the result image after checking the user owns it. */
   imageUrls: Pick<ImageService, "get">;
-  handoff: Pick<MessageHandoff, "putMessages" | "deleteMessage" | "getRevealed" | "deleteRevealed">;
+  handoff: Pick<
+    MessageHandoff,
+    "putMessages" | "putKey" | "deleteMessage" | "getRevealed" | "deleteRevealed"
+  >;
+  /** Checks a presented key against the user's active key (ADR 10). */
+  keys: Pick<KeyService, "verifyUserKey">;
   /** Told after each new job committed, so an idle worker picks it up without waiting for its poll. */
   wake: WakePublisher;
   /** Caches finished operations for polling. */
@@ -206,6 +226,7 @@ export function createOperationService({
   images,
   imageUrls,
   handoff,
+  keys,
   wake,
   kv,
   progress,
@@ -246,20 +267,37 @@ export function createOperationService({
     });
   }
 
-  // The message goes to Redis first, so a worker that claims the job right away finds it. If the
+  /** The key bytes to hand over, or null for an unkeyed request; throws `KeyRejectedError`. */
+  async function checkedKey(userId: string, rawKey: string | undefined) {
+    if (rawKey === undefined) return null;
+    const verified = await keys.verifyUserKey(userId, rawKey);
+    if (!verified.ok) throw new KeyRejectedError(verified.error);
+    // verifyUserKey accepted it, so it decodes.
+    return decodeKey(rawKey) as Uint8Array;
+  }
+
+  // The message and the key go to Redis first, so a worker that claims the job right away finds it. If the
   // operation is not created after all, the message is dropped at once instead of waiting for its TTL.
   async function enqueue(
     operation: Omit<NewOperation, "id">,
     messages?: readonly string[],
+    key: Uint8Array | null = null,
   ): Promise<OperationAccepted> {
     const id = crypto.randomUUID();
-    if (messages !== undefined) await handoff.putMessages(id, messages);
+    const handsOver = messages !== undefined || key !== null;
     const discard = () =>
-      messages === undefined
-        ? Promise.resolve()
-        : handoff.deleteMessage(id).catch((error) => {
-            log.error("Could not drop the message of an operation that was not created", error);
-          });
+      handsOver
+        ? handoff.deleteMessage(id).catch((error) => {
+            log.error("Could not drop the handoff of an operation that was not created", error);
+          })
+        : Promise.resolve();
+    try {
+      if (messages !== undefined) await handoff.putMessages(id, messages);
+      if (key !== null) await handoff.putKey(id, key);
+    } catch (error) {
+      await discard();
+      throw error;
+    }
     try {
       const row = await operations.createWithJob({ ...operation, id }, { maxActive });
       if (!row) {
@@ -327,11 +365,15 @@ export function createOperationService({
   }
 
   return {
-    async encode(userId, { imageId, layers }) {
+    async encode(userId, { imageId, layers, key }) {
+      const keyBytes = await checkedKey(userId, key);
       const image = await ownedImage(userId, imageId);
       const selections = layers.map(({ method }) => method);
       checkLayerCapacity(image, layers, true);
-      const params: EncodeParams = { layers: selections };
+      const params: EncodeParams = {
+        layers: selections,
+        ...(keyBytes && { keyed: true as const }),
+      };
       return enqueue(
         {
           userId,
@@ -342,21 +384,27 @@ export function createOperationService({
           params,
         },
         layers.map(({ message }) => message),
+        keyBytes,
       );
     },
 
-    async decode(userId, { imageId, method }) {
+    async decode(userId, { imageId, method, key }) {
+      const keyBytes = await checkedKey(userId, key);
       const image = await ownedImage(userId, imageId, { allowVariant: true });
       const selections = method === "auto" ? [] : Array.isArray(method) ? method : [method];
       for (const selection of selections) buildMethod(selection);
-      return enqueue({
-        userId,
-        type: "decode",
-        // Several methods (a layered decode) have no single one and show as "auto", like a layered encode.
-        method: selections.length === 1 ? (selections[0]?.id ?? null) : null,
-        sourceImageId: image.id,
-        params: { method },
-      });
+      return enqueue(
+        {
+          userId,
+          type: "decode",
+          // Several methods (a layered decode) have no single one and show as "auto", like a layered encode.
+          method: selections.length === 1 ? (selections[0]?.id ?? null) : null,
+          sourceImageId: image.id,
+          params: { method, ...(keyBytes && { keyed: true as const }) },
+        },
+        undefined,
+        keyBytes,
+      );
     },
 
     async experiment(userId, request) {

@@ -22,6 +22,31 @@ describe("message handoff", () => {
     expect(await handoff.getMessages("op1")).toBeNull();
   });
 
+  test("a key round-trips under op:{id}:key as base64url, expires and is dropped with the message", async () => {
+    let now = 0;
+    const kv = createMemoryStore(() => now);
+    const handoff = createMessageHandoff(kv);
+    const key = Uint8Array.from({ length: 32 }, (_, i) => i);
+    await handoff.putKey("op1", key, 1_000);
+    expect(await handoff.getKey("op1")).toEqual(key);
+    expect(await kv.get("op:op1:key")).toBe(Buffer.from(key).toString("base64url"));
+    await handoff.deleteMessage("op1");
+    expect(await handoff.getKey("op1")).toBeNull();
+    await handoff.putKey("op1", key, 1_000);
+    now = 1_001;
+    expect(await handoff.getKey("op1")).toBeNull();
+  });
+
+  test("a key of the wrong length is rejected and a damaged stored key reads as absent", async () => {
+    const kv = createMemoryStore();
+    const handoff = createMessageHandoff(kv);
+    await expect(handoff.putKey("op1", new Uint8Array(31))).rejects.toThrow(RangeError);
+    for (const raw of ["not a key", "AAAA", `${"A".repeat(43)}=`]) {
+      await kv.set("op:bad:key", raw, 1_000);
+      expect(await handoff.getKey("bad")).toBeNull();
+    }
+  });
+
   test("expired messages read as null", async () => {
     let now = 0;
     const handoff = createMessageHandoff(createMemoryStore(() => now));
