@@ -2,6 +2,7 @@ import type {
   ImageRepository,
   OperationRepository,
   RefreshTokenRepository,
+  UserKeyRepository,
   UserRepository,
 } from "@stego/db";
 import {
@@ -21,6 +22,8 @@ import { experimentRoutes } from "./modules/experiments/routes.ts";
 import { healthRoutes } from "./modules/health/routes.ts";
 import { imageRoutes, MAX_REQUEST_BYTES } from "./modules/images/routes.ts";
 import { createImageService, type ImageLimits } from "./modules/images/service.ts";
+import { keyRoutes } from "./modules/keys/routes.ts";
+import { createKeyService } from "./modules/keys/service.ts";
 import { operationRoutes } from "./modules/operations/routes.ts";
 import { createOperationService } from "./modules/operations/service.ts";
 
@@ -39,6 +42,7 @@ export interface ServerDeps {
   images: ImageRepository;
   operations: OperationRepository;
   refreshTokens: RefreshTokenRepository;
+  userKeys: UserKeyRepository;
   jwtSecret: string;
   /** The web app's origin: the only one allowed to make state-changing requests. */
   appOrigin: string;
@@ -59,6 +63,7 @@ export function createServer({
   images,
   operations,
   refreshTokens,
+  userKeys,
   jwtSecret,
   appOrigin,
   trustedProxies,
@@ -74,6 +79,7 @@ export function createServer({
   });
 
   const requireUser = createRequireUser(auth);
+  const keyService = createKeyService({ keys: userKeys });
   const imageService = createImageService({
     images,
     storage,
@@ -111,6 +117,7 @@ export function createServer({
             trustedProxies,
           }),
         ),
+        ...mount(API_PREFIX, keyRoutes({ keys: keyService, kv, requireUser })),
         ...mount(API_PREFIX, imageRoutes({ images: imageService, kv, requireUser })),
         ...mount(API_PREFIX, operationRoutes({ operations: operationService, kv, requireUser })),
         ...mount(API_PREFIX, experimentRoutes({ operations: operationService, kv, requireUser })),

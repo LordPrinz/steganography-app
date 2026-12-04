@@ -1,0 +1,92 @@
+import { describe, expect, test } from "bun:test";
+import { createMemoryUserKeyRepository } from "@stego/db/testing";
+import { generateKey } from "./generate.ts";
+import { createKeyService } from "./service.ts";
+
+const USER = crypto.randomUUID();
+const OTHER = crypto.randomUUID();
+
+describe("key service", () => {
+  test("issue, then a second issue reports the active key", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const first = await keys.issue(USER);
+    expect(first.status).toBe("issued");
+    expect(await keys.issue(USER)).toEqual({ status: "has_active" });
+  });
+
+  test("verifyUserKey accepts the active key and is owner-scoped", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const issued = await keys.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const ok = await keys.verifyUserKey(USER, issued.key.key);
+    expect(ok.ok).toBe(true);
+    expect(await keys.verifyUserKey(OTHER, issued.key.key)).toEqual({
+      ok: false,
+      error: "key_invalid",
+    });
+  });
+
+  test("malformed and unknown keys are key_invalid", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    await keys.issue(USER);
+    expect(await keys.verifyUserKey(USER, "nonsense")).toEqual({ ok: false, error: "key_invalid" });
+    expect(await keys.verifyUserKey(USER, generateKey().raw)).toEqual({
+      ok: false,
+      error: "key_invalid",
+    });
+  });
+
+  test("a rotated or revoked key is key_revoked", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const first = await keys.issue(USER);
+    if (first.status !== "issued") throw new Error("expected a key");
+    const rotated = await keys.rotate(USER);
+    if (rotated.status !== "rotated") throw new Error("expected a rotation");
+    expect(rotated.key.key).not.toBe(first.key.key);
+    expect(await keys.verifyUserKey(USER, first.key.key)).toEqual({
+      ok: false,
+      error: "key_revoked",
+    });
+    expect((await keys.verifyUserKey(USER, rotated.key.key)).ok).toBe(true);
+
+    expect(await keys.revoke(USER)).toBe(true);
+    expect(await keys.revoke(USER)).toBe(false);
+    expect(await keys.verifyUserKey(USER, rotated.key.key)).toEqual({
+      ok: false,
+      error: "key_revoked",
+    });
+  });
+
+  test("rotate without an active key", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    expect(await keys.rotate(USER)).toEqual({ status: "no_active" });
+  });
+
+  test("retries once when the generated hash is taken", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const taken = generateKey();
+    await repo.issue(OTHER, taken.hash);
+    const fresh = generateKey();
+    const queue = [taken, fresh];
+    const keys = createKeyService({ keys: repo, generate: () => queue.shift() as never });
+    const issued = await keys.issue(USER);
+    expect(issued.status === "issued" && issued.key.key).toBe(fresh.raw);
+  });
+
+  test("gives up when the hash is taken twice", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const taken = generateKey();
+    await repo.issue(OTHER, taken.hash);
+    const keys = createKeyService({ keys: repo, generate: () => taken });
+    await expect(keys.issue(USER)).rejects.toThrow();
+  });
+
+  test("status holds no key material", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const issued = await keys.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const status = await keys.status(USER);
+    expect(Object.keys(status ?? {}).sort()).toEqual(["createdAt", "fingerprint", "lastUsedAt"]);
+    expect(JSON.stringify(status)).not.toContain(issued.key.key);
+  });
+});
