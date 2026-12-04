@@ -89,4 +89,23 @@ describe("key service", () => {
     expect(Object.keys(status ?? {}).sort()).toEqual(["createdAt", "fingerprint", "lastUsedAt"]);
     expect(JSON.stringify(status)).not.toContain(issued.key.key);
   });
+
+  test("markUsed is throttled: a second verify does not move lastUsedAt", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const issued = await keys.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    expect((await keys.status(USER))?.lastUsedAt).toBeNull();
+    await keys.verifyUserKey(USER, issued.key.key);
+    const first = (await keys.status(USER))?.lastUsedAt;
+    expect(first).not.toBeNull();
+    await Bun.sleep(5);
+    await keys.verifyUserKey(USER, issued.key.key);
+    expect((await keys.status(USER))?.lastUsedAt).toBe(first as string);
+  });
+
+  test("concurrent issue yields one key and one has_active", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const results = await Promise.all([keys.issue(USER), keys.issue(USER)]);
+    expect(results.map((r) => r.status).sort()).toEqual(["has_active", "issued"]);
+  });
 });

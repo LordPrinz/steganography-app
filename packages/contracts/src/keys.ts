@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /** A freshly issued key. `key` is the only time the raw key leaves the server. */
 export const IssuedKey = z.object({
-  key: z.string().regex(/^sk_[A-Za-z0-9_-]{43}$/),
+  key: z.string().regex(/^sk_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/),
   fingerprint: z.string().regex(/^[0-9a-f]{8}$/),
   createdAt: z.iso.datetime(),
 });

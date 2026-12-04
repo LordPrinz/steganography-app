@@ -27,26 +27,32 @@ export function createMemoryUserKeyRepository(): UserKeyRepository {
     async issue(userId, keyHash) {
       if (active(userId)) return { status: "has_active" };
       if (keys.some((k) => k.key_hash === keyHash)) return { status: "hash_taken" };
-      return { status: "issued", key: insert(userId, keyHash, null) };
+      return { status: "issued", key: { ...insert(userId, keyHash, null) } };
     },
     async findActiveByUser(userId) {
-      return active(userId) ?? null;
+      const key = active(userId);
+      return key ? { ...key } : null;
     },
     async findByUserAndHash(userId, keyHash) {
-      return keys.find((k) => k.user_id === userId && k.key_hash === keyHash) ?? null;
+      const key = keys.find((k) => k.user_id === userId && k.key_hash === keyHash);
+      return key ? { ...key } : null;
     },
     async revokeActive(userId) {
       const key = active(userId);
       if (!key) return { status: "no_active" };
       key.revoked_at = new Date();
-      return { status: "revoked", key };
+      return { status: "revoked", key: { ...key } };
     },
     async rotate(userId, nextHash) {
       const previous = active(userId);
       if (!previous) return { status: "no_active" };
       if (keys.some((k) => k.key_hash === nextHash)) return { status: "hash_taken" };
       previous.revoked_at = new Date();
-      return { status: "rotated", key: insert(userId, nextHash, previous.id), previous };
+      return {
+        status: "rotated",
+        key: { ...insert(userId, nextHash, previous.id) },
+        previous: { ...previous },
+      };
     },
     async markUsed(id) {
       const key = keys.find((k) => k.id === id);

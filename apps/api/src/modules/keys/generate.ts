@@ -1,5 +1,7 @@
 const KEY_PREFIX = "sk_";
 const KEY_BYTES = 32;
+/** base64url of 32 bytes without padding. */
+const ENCODED_LENGTH = 43;
 
 export interface GeneratedKey {
   /** `sk_` + base64url of 32 random bytes. Shown to the user once, never stored. */
@@ -17,7 +19,7 @@ export function generateKey(): GeneratedKey {
 
 /** The storage hash of a presented key, or null when it is not a well-formed key. */
 export function hashKey(raw: string): string | null {
-  if (!raw.startsWith(KEY_PREFIX)) return null;
+  if (!raw.startsWith(KEY_PREFIX) || raw.length !== KEY_PREFIX.length + ENCODED_LENGTH) return null;
   const encoded = raw.slice(KEY_PREFIX.length);
   const bytes = Buffer.from(encoded, "base64url");
   // Buffer decoding is lenient; the round trip rejects padding, stray characters and non-canonical tails.
