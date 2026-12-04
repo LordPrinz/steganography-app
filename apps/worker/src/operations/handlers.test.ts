@@ -437,16 +437,23 @@ describe("keyed jobs", () => {
     },
   );
 
-  test("encode then decode with the same key hands the message back and keeps it out of the result", async () => {
-    const f = fixture();
-    const id = await keyedStego(f, lsb);
-    const result = await createDecodeHandler(f)(
-      f.job("decode", id, { method: lsb, keyed: true }),
-      f.context(null, KEY),
-    );
-    expect(f.revealed).toEqual([{ lsb: SECRET }]);
-    expect(JSON.stringify(result)).not.toContain("attack");
-  });
+  test.each([
+    ["lsb", lsb, "lsb"],
+    ["dct-koch-zhao", { id: "dct-koch-zhao", params: {} }, "dct-koch-zhao"],
+    ["dwt-qim", { id: "dwt-qim", params: { band: "LL", level: 2, step: 32 } }, "dwt-qim"],
+  ])(
+    "encode then decode with the same key hands the message back and keeps it out of the result (%s)",
+    async (_n, layer, id) => {
+      const f = fixture();
+      const imageId = await keyedStego(f, layer);
+      const result = await createDecodeHandler(f)(
+        f.job("decode", imageId, { method: layer, keyed: true }),
+        f.context(null, KEY),
+      );
+      expect(f.revealed).toEqual([{ [id]: SECRET }]);
+      expect(JSON.stringify(result)).not.toContain("attack");
+    },
+  );
 
   test("a keyed job without its key fails for good with key_expired", async () => {
     const f = fixture();

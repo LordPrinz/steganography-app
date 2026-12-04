@@ -38,6 +38,9 @@ function randomKeys(count: number): Uint8Array[] {
 }
 
 const WRONG_KEYS = randomKeys(50);
+if (WRONG_KEYS.some((wrong) => wrong.every((byte, i) => byte === KEY[i]))) {
+  throw new Error("a wrong key equals KEY");
+}
 const cover = noiseImage(389, 259);
 
 /** Copy of `image` with seeded noise: `rate` of the bytes change by up to `amplitude`. */
@@ -144,14 +147,27 @@ describe.each(cases)("keyed decoding with %s", (_name, selection) => {
   });
 });
 
+describe.each(cases.filter(([, selection]) => selection.ecc))(
+  "keyed decoding of mildly damaged images with %s",
+  (_name, selection) => {
+    test("a few flipped low bits are corrected and the message comes back", () => {
+      const keyed = createMethod(selection, KEY);
+      const stego = hide(cover, UNICODE, keyed);
+      expect(reveal(disturb(stego, 0, 0.002, true), createMethod(selection, KEY))).toEqual({
+        ok: true,
+        message: UNICODE,
+      });
+    });
+  },
+);
+
 describe("keyed decoding of damaged images, plain lsb", () => {
   const lsb = (key: Uint8Array) => createMethod({ id: "lsb", params: { bitsPerChannel: 1 } }, key);
 
-  test("flipping a quarter of the low bits corrupts the frame", () => {
+  test("flipping a quarter of the low bits destroys the frame header", () => {
     const stego = hide(cover, UNICODE, lsb(KEY));
     const result = reveal(disturb(stego, 0, 0.25, true), lsb(KEY));
-    expect(result.ok).toBe(false);
-    expectNeverWrong(result, UNICODE);
+    expect(result).toEqual({ ok: false, error: "no-message" });
   });
 
   test("flipping every low bit leaves no message", () => {

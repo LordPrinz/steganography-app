@@ -400,6 +400,14 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
           writes.push(key);
           return base.set(key, value, ttl);
         },
+        del: (key) => {
+          writes.push(key);
+          return base.del(key);
+        },
+        increment: (key, ttl) => {
+          writes.push(key);
+          return base.increment(key, ttl);
+        },
       };
       const { ann, client, image } = await start({ kv });
       const bob = await client("bob@example.com");
@@ -426,7 +434,8 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
         operations: unknown[];
       };
       expect(listed.operations).toEqual([]);
-      expect(writes.length).toBe(writesBefore);
+      // Refusals still count against rate limits (increment), but nothing else is written or deleted.
+      expect(writes.slice(writesBefore).filter((key) => !key.startsWith("ratelimit:"))).toEqual([]);
       expect(writes.filter((key) => key.startsWith("op:"))).toEqual([]);
     });
 
