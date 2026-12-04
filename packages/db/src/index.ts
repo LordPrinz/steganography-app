@@ -11,3 +11,4 @@ export * from "./jobs.ts";
 export * from "./keyset.ts";
 export * from "./operations.ts";
 export * from "./types.ts";
+export * from "./user-keys.ts";
