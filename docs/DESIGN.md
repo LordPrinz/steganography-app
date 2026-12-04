@@ -341,6 +341,14 @@ each kernel with a naive TS oracle, and an ASan/UBSan harness checks memory safe
   (FormData, streams) opt out of the retry.
 - Signing in or out clears the whole query cache, so one user's data never shows for the next.
 
+### User steganography keys
+
+Each user has one active secret key (32 random bytes, shown once as `sk_` + base64url). Only its SHA-256
+is stored, in `user_keys`; passwords stay argon2id hashes in `users.password_hash`. The key will decide
+where a method places the frame bits (`keyed(method, key)`, a seeded permutation of bit slots), and it
+reaches the worker only through Redis with a TTL, like the hidden message. A wrong key gives a frame
+error. Rotation revokes the old key and issues a new one in one transaction. Details: ADR 10.
+
 ### Bun built-ins over libraries
 
 Bun ships what this project needs: `Bun.serve` (routing), `Bun.SQL` (Postgres), `RedisClient` (Redis),
@@ -368,7 +376,7 @@ as `psnr`, `ssim` and `ber`.
 ## Data model
 
 Defined in `packages/db/migrations/*.sql`, mirrored by row types in `packages/db/src/types.ts`:
-`users`, `refresh_tokens`, `images`, `operations` (user-visible history), `jobs` (work queue).
+`users`, `refresh_tokens`, `user_keys` (hashed stego keys, ADR 10), `images`, `operations` (user-visible history), `jobs` (work queue).
 `images.expires_at` is set for `variant` images (attacked images of the lab) and null for every other kind;
 a check constraint keeps the two in step, and a partial index serves the worker's expiry sweep.
 Queries are tagged-template SQL (`` sql`SELECT … WHERE id = ${id}` ``), parameterised by Bun.

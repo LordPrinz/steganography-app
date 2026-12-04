@@ -64,3 +64,17 @@ export interface JobRow {
   finished_at: Date | null;
   created_at: Date;
 }
+
+export interface UserKeyRow {
+  id: string;
+  user_id: string;
+  /** SHA-256 of the raw key, lowercase hex. The raw key is never stored. */
+  key_hash: string;
+  /** First 8 hex characters of `key_hash`, safe to show. */
+  fingerprint: string;
+  rotated_from: string | null;
+  /** Null while the key is the user's active one. */
+  revoked_at: Date | null;
+  last_used_at: Date | null;
+  created_at: Date;
+}

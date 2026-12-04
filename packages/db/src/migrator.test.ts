@@ -26,7 +26,15 @@ describe.skipIf(!sql)("migrator", () => {
       SELECT table_name FROM information_schema.tables WHERE table_schema = ${schema}
     `;
     expect(tables.map((t) => t.table_name).sort()).toEqual(
-      ["images", "jobs", "operations", "refresh_tokens", "schema_migrations", "users"].sort(),
+      [
+        "images",
+        "jobs",
+        "operations",
+        "refresh_tokens",
+        "schema_migrations",
+        "user_keys",
+        "users",
+      ].sort(),
     );
   });
 });
