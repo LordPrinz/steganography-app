@@ -8,16 +8,16 @@ import { lsb } from "../methods/lsb.ts";
 import { psnr } from "../metrics.ts";
 import { createMethod } from "../registry.ts";
 import { noiseImage } from "../testing/images.ts";
-import type { ConfiguredMethod, RgbaImage } from "../types.ts";
+import type { ConfiguredMethod, MethodId, RgbaImage } from "../types.ts";
 import { InvalidKeyError, keyed } from "./keyed.ts";
 
 const KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
 const OTHER_KEY = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
 
 /** Records the slots the wrapper writes, to read the permutation back through the public interface. */
-function positionsOf(key: Uint8Array, capacity: number, count: number): number[] {
+function positionsOf(key: Uint8Array, capacity: number, count: number, id: MethodId = 1): number[] {
   const probe: ConfiguredMethod = {
-    id: 1,
+    id,
     capacityBits: () => capacity,
     extract: (_image, n) => new Uint8Array(n),
     embed: (image, bits) => {
@@ -220,5 +220,83 @@ describe("keyed embedding touches only the payload regions", () => {
 
   test("a growing request extends the cached permutation", () => {
     expect(positionsOf(KEY, 5000, 300).slice(0, 100)).toEqual(positionsOf(KEY, 5000, 100));
+  });
+});
+
+/** A cover with about one pixel in seven clamped to black or white, alpha 200. */
+function partlySaturated(width: number, height: number): RgbaImage {
+  const data = new Uint8ClampedArray(width * height * 4);
+  let s = 1;
+  for (let i = 0; i < width * height; i++) {
+    s = (s * 1103515245 + 12345) >>> 0;
+    const v = (s >> 8) % 7 === 0 ? ((s >> 12) & 1 ? 255 : 0) : (s >> 16) & 255;
+    data[i * 4] = v;
+    data[i * 4 + 1] = (v * 3 + ((s >> 4) & 15)) & 255;
+    data[i * 4 + 2] = (v + ((s >> 9) & 7)) & 255;
+    data[i * 4 + 3] = 200;
+  }
+  return { width, height, data };
+}
+
+describe("keyed block equivalence", () => {
+  const EQ_KEY = Uint8Array.from({ length: 32 }, (_, i) => i * 3);
+  const methods: [string, ConfiguredMethod, number][] = [
+    ["koch-zhao", kochZhao(), 8],
+    ["dwt LL1", dwtQim({ band: "LL", level: 1, step: 24 }), 2],
+    ["dwt HL2", dwtQim({ band: "HL", level: 2, step: 40 }), 4],
+    ["dwt LH3", dwtQim({ band: "LH", level: 3, step: 60 }), 8],
+    ["dwt LL4", dwtQim({ band: "LL", level: 4, step: 100 }), 16],
+  ];
+  const sizes: [number, number][] = [
+    [203, 131],
+    [257, 300],
+  ];
+  const cases = methods.flatMap(([name, method, size]) =>
+    sizes.map(([w, h]) => [`${name} ${w}x${h}`, method, size, w, h] as const),
+  );
+
+  test.each(cases)("%s matches an in-place prefix embed per block", (_name, method, size, w, h) => {
+    const cover = partlySaturated(w, h);
+    const n = Math.min(37, method.capacityBits(w, h));
+    const bits = Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3) & 1);
+    const positions = positionsOf(EQ_KEY, method.capacityBits(w, h), n, method.id);
+    const out = keyed(method, EQ_KEY).embed(cover, bits);
+    const columns = (method.slotBlocks as NonNullable<typeof method.slotBlocks>)(w, h).columns;
+    const high = Math.max(...positions) + 1;
+
+    // Each chosen block equals the same block of an ordinary embed with that bit alone at its slot.
+    for (let k = 0; k < n; k++) {
+      const slot = positions[k] as number;
+      const slots = new Uint8Array(high);
+      slots[slot] = bits[k] as number;
+      const reference = method.embed(cover, slots);
+      const bx = (slot % columns) * size;
+      const by = Math.floor(slot / columns) * size;
+      for (let y = by; y < by + size; y++) {
+        for (let x = bx; x < bx + size; x++) {
+          for (let c = 0; c < 4; c++) {
+            const at = (y * w + x) * 4 + c;
+            expect(out.data[at]).toBe(reference.data[at] as number);
+          }
+        }
+      }
+    }
+
+    // Unchosen blocks, the remainder strip and alpha are byte for byte the cover.
+    const chosen = new Set(positions);
+    const rows = Math.floor(h / size);
+    let changed = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const slot = Math.floor(y / size) * columns + Math.floor(x / size);
+        const inChosen = x < columns * size && y < rows * size && chosen.has(slot);
+        for (let c = 0; c < 4; c++) {
+          const at = (y * w + x) * 4 + c;
+          if ((!inChosen || c === 3) && out.data[at] !== cover.data[at]) changed++;
+        }
+      }
+    }
+    expect(changed).toBe(0);
+    expect(Array.from(keyed(method, EQ_KEY).extract(out, n))).toEqual(Array.from(bits));
   });
 });

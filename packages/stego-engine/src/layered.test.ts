@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CapacityExceededError, capacity, reveal } from "./codec.ts";
+import { CoverUnsuitableError } from "./errors.ts";
 import { capacityLayered, hideLayered, type Layer, LayerConflictError } from "./layered.ts";
 import { dwtQim } from "./methods/dwt-qim.ts";
 import { kochZhao } from "./methods/koch-zhao.ts";
@@ -109,5 +110,27 @@ describe("capacityLayered", () => {
       capacity(cover.width, cover.height, bits),
       capacity(cover.width, cover.height, dct),
     ]);
+  });
+});
+
+describe("hideLayered unsuitable cover", () => {
+  test("names the request index of the layer whose cover is unsuitable, keeping the cause", () => {
+    // Alternating black and white columns: the DWT horizontal-detail band cannot hold a bit.
+    const data = new Uint8ClampedArray(64 * 64 * 4);
+    for (let i = 0; i < 64 * 64; i++) {
+      const v = i & 1 ? 255 : 0;
+      data.set([v, v, v, 255], i * 4);
+    }
+    const stripes = { width: 64, height: 64, data };
+    const failing = dwtQim({ band: "HL", level: 1, step: 24 });
+    const error = thrownBy(() =>
+      hideLayered(stripes, [
+        { method: bits, message: "a" },
+        { method: failing, message: "b" },
+      ]),
+    );
+    expect(error).toBeInstanceOf(CoverUnsuitableError);
+    expect((error as CoverUnsuitableError).layer).toBe(1);
+    expect((error as CoverUnsuitableError).cause).toBeInstanceOf(CoverUnsuitableError);
   });
 });

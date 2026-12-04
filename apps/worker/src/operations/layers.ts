@@ -34,7 +34,8 @@ export function buildMethods(
 /**
  * Hides every layer in one image (`hideLayered`; the engine fixes the order). A message that does not
  * fit, or a layer that does not survive the others, fails the job for good with `capacity_exceeded`,
- * `layer_conflict`, or `cover_unsuitable` (a cover whose clamped pixels a method cannot embed into); the error carries the index of the layer in the request, never the message.
+ * `layer_conflict`, or `cover_unsuitable` (a cover whose clamped pixels a method cannot embed into). The
+ * error carries the index of the layer in the request, never the message.
  */
 export function hideAll(
   cover: RgbaImage,

@@ -129,8 +129,10 @@ unchanged. `createMethod(selection, key?)` builds it for a request.
   into block `k` of a small gathered image, lets the inner method embed the frame as an ordinary prefix
   there, and copies each block back into a copy of the original. The rest of the image stays byte for byte
   the same, and unchosen slots are never embedded, so a saturated block elsewhere cannot make DWT-QIM
-  fail (`CoverUnsuitableError`, job error `cover_unsuitable`, is raised only for a chosen block that cannot
-  hold its bit). `extract(n)` gathers the same blocks and reads a prefix, which also avoids the transform
+  or Koch-Zhao fail. A chosen block that cannot hold its bit still fails: both methods raise
+  `CoverUnsuitableError` (Koch-Zhao from the native `embed-failed` status), which the worker reports as the
+  final job error `cover_unsuitable`. `extract(n)` gathers the same blocks and reads a prefix, which also
+  avoids the transform
   of the whole image. LSB has no such blocks (several slots share a pixel), so it keeps the older path: read
   the inner bits up to the highest chosen slot, overwrite the chosen ones and write the prefix back; this
   changes no unchosen bit, so its PSNR is unaffected. A method without `slotBlocks` falls back to that path.

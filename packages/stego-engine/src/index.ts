@@ -12,6 +12,7 @@ export {
 export { type ErrorCorrectingCode, withErrorCorrection } from "./ecc/code.ts";
 export { hamming74 } from "./ecc/hamming74.ts";
 export { type RepetitionParams, repetition } from "./ecc/repetition.ts";
+export { CoverUnsuitableError } from "./errors.ts";
 export { InvalidKeyError, keyed } from "./keyed/keyed.ts";
 export {
   capacityLayered,
@@ -19,7 +20,7 @@ export {
   type Layer,
   LayerConflictError,
 } from "./layered.ts";
-export { CoverUnsuitableError, type DwtQimParams, dwtQim } from "./methods/dwt-qim.ts";
+export { type DwtQimParams, dwtQim } from "./methods/dwt-qim.ts";
 export { KOCH_ZHAO_DEFAULTS, type KochZhaoParams, kochZhao } from "./methods/koch-zhao.ts";
 export { type LsbParams, lsb } from "./methods/lsb.ts";
 export { ber, psnr, ssim } from "./metrics.ts";

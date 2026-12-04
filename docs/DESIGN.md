@@ -240,13 +240,16 @@ each kernel with a naive TS oracle, and an ASan/UBSan harness checks memory safe
     stores the stego PNG under the user's prefix as a new `images` row of kind `stego` (same quota and 32 MiB
     ceiling as uploads), then records it in `operations.result_image_id`. Permanent problems
     (`source_missing`, `invalid_image`, `invalid_params`, `capacity_exceeded`, `layer_conflict`,
-    `image_too_large`, `image_too_small`, `quota_exceeded`) fail the job without retries. The error codes stay
-    bare. A layered failure (`capacity_exceeded` or `layer_conflict`) also carries the zero-based index of the
+    `cover_unsuitable`, `image_too_large`, `image_too_small`, `quota_exceeded`) fail the job without retries.
+    The error codes stay bare. A layered failure (`capacity_exceeded`, `layer_conflict` or `cover_unsuitable`)
+    also carries the zero-based index of the
     layer in the request: `JobError.layer`, stored by the queue in `jobs.failure_layer` (smallint, 0 to 2) and
     shown as `failedLayer` on the operation, for a failed operation only, like `error`. A later failure
     replaces the value, so a retry never keeps an earlier attempt's layer. The result stays null and no
     message reaches an error. `layer_conflict` means the layers cannot share this image (ADR 9); shortening
-    the message or dropping a layer helps.
+    the message or dropping a layer helps. `cover_unsuitable` means a method could not embed a bit into the
+    clamped pixels of this cover (DWT-QIM, or a Koch-Zhao block that still fails after the margin doublings);
+    another cover or method helps.
   - `operations.result` holds metrics only. Encode: per layer the method, message bytes and capacity
     bytes, and for the whole image PSNR, SSIM and time; PSNR is `null` when the stego image is identical to
     the source (infinite PSNR has no JSON form) and SSIM when a side is under 11 pixels. Decode: one
