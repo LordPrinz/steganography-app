@@ -1,0 +1,39 @@
+# Security review (ST-25)
+
+The security baseline in [DESIGN.md](DESIGN.md) is checked by `apps/api/src/security.test.ts`. It attacks the
+whole API with two users and raw requests, on the in-memory fakes always, on Postgres with `TEST_DATABASE_URL`
+and on Redis with `TEST_REDIS_URL` (CI sets both). The per-module suites keep their focused tests.
+
+## What is covered
+
+| Criterion                  | Test group                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDOR on every resource     | `IDOR`: images, operations, experiments, keys, forged cursors, malformed ids, cached views, revealed messages, and a 401 on every protected route                                                 |
+| Upload abuse               | `upload abuse`: non-image types, polyglot tails, headers that lie about their size (PNG, JPEG, WebP), 10 MiB and body caps, bad multipart, hostile file names                                     |
+| Token tampering            | `token tampering`: edited payload or signature, `alg` none and others, wrong secret, raw secret as key, expiry, wrong claim types, refresh token misuse, cookie attributes, no internals in a 500 |
+| CSRF                       | `CSRF`: every state-changing route against eleven wrong or missing Origins, with proof that nothing changed                                                                                       |
+| Rate limits trigger        | `rate limits trigger`: register, login (IP and per e-mail), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                         |
+| Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                       |
+| Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                            |
+| Redis keys                 | `Redis holds hashes and ids only`: a full session, then every key checked against the allowed shapes, and no value holds an e-mail, an IP or a password                                           |
+
+## Findings
+
+Fixed in this change:
+
+- **No browser security headers.** Neither Next nor Caddy sent `X-Content-Type-Options`, `X-Frame-Options` or
+  `Referrer-Policy`, so the app could be framed (clickjacking of the key and delete buttons) and a proxied image
+  could be type-sniffed. `apps/web/next.config.ts` now sets them on every path.
+
+Not fixed here (accepted by an ADR or left for a later ticket):
+
+- **Redis outage fails open.** The denylist check and the rate limiters let requests through while Redis is
+  down (ADR 0003): a logged-out access token works until it expires (15 minutes) and limits do not apply.
+- **Refresh token reuse does not cut off the access tokens already issued.** All sessions are revoked, but each
+  access token lives out its 15 minutes.
+- **The user's stego key sits in Redis in plain base64url** under `op:{id}:key` for up to 15 minutes while a keyed
+  operation waits for the worker (ADR 10). Production Redis needs a password, a private network and TLS.
+- **Production headers.** HSTS and a Content-Security-Policy belong on the production front door (Caddy,
+  ST-23). The Next headers above do not replace them.
+- **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
+  design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.

@@ -6,6 +6,14 @@ const storageOrigin = new URL(
   process.env.STORAGE_URL ?? process.env.S3_ENDPOINT ?? "http://localhost:9000",
 ).origin;
 
+// Sent on every response, the API's and the proxied images included. The app is never framed and serves
+// no content whose type may be guessed, so these cost nothing.
+const securityHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+];
+
 const config: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@stego/contracts"],
@@ -13,6 +21,9 @@ const config: NextConfig = {
   images: { unoptimized: true },
   // Lets the browser tell presigned storage URLs apart, to fetch them through `/storage`.
   env: { NEXT_PUBLIC_STORAGE_ORIGIN: storageOrigin },
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   // Same-origin API: no CORS, and auth cookies just work.
   async rewrites() {
     return [
