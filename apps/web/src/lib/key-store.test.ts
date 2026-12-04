@@ -37,3 +37,14 @@ describe("key store", () => {
     expect(b.get()).toBeNull();
   });
 });
+
+describe("key store across sessions", () => {
+  test("a later login replaces the key, and signing out clears it", () => {
+    const store = createKeyStore();
+    store.set("sk_first");
+    store.set("sk_second");
+    expect(store.get()).toBe("sk_second");
+    store.set(null);
+    expect(store.get()).toBeNull();
+  });
+});

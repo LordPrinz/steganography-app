@@ -62,7 +62,7 @@ export function keyRoutes({ keys, kv, requireUser }: KeyRoutesDeps) {
         const user = await requireUser(req);
         await enforce(() => verifyLimiter.hit(user.id));
         const { key } = await parseBody(req, KeyVerifyRequest);
-        const result = await keys.verifyUserKey(user.id, key);
+        const result = await keys.checkUserKey(user.id, key);
         if (result.ok) return new Response(null, { status: 204, headers: NO_STORE });
         throw result.error === "key_revoked"
           ? new HttpError(403, "key_revoked", "This key was revoked or rotated")

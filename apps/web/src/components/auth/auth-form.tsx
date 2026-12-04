@@ -1,11 +1,11 @@
 "use client";
 
-import { AuthResponse, LoginRequest, type RawKey, RegisterRequest } from "@stego/contracts";
+import { LoginRequest, RegisterRequest } from "@stego/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { KeyField } from "@/components/keys/key-field.tsx";
 import { useStegoKey } from "@/components/keys/key-provider.tsx";
 import { KeyRetryCard } from "@/components/keys/key-retry-card.tsx";
@@ -21,11 +21,11 @@ import {
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { useCooldown } from "@/hooks/use-cooldown.ts";
-import { replaceSession, useSession } from "@/hooks/use-session.ts";
-import { ApiRequestError, apiPost } from "@/lib/api.ts";
+import { useSession } from "@/hooks/use-session.ts";
+import { ApiRequestError } from "@/lib/api.ts";
 import { type AuthAction, authErrorMessage } from "@/lib/auth-errors.ts";
-import { verifyKey } from "@/lib/key-api.ts";
 import { safeReturnPath } from "@/lib/return-path.ts";
+import { completeSignIn, signIn } from "@/lib/sign-in.ts";
 import { MALFORMED_KEY_MESSAGE, parseKeyInput } from "@/lib/stego-key.ts";
 
 type Field = "email" | "password" | "key";
@@ -79,7 +79,7 @@ export function AuthForm({ action, next }: { action: AuthAction; next?: string }
   const queryClient = useQueryClient();
   const session = useSession();
   const returnTo = safeReturnPath(next);
-  const { setKey } = useStegoKey();
+  const { key: storedKey, setKey } = useStegoKey();
   const cooldown = useCooldown();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [showPassword, setShowPassword] = useState(false);
@@ -88,21 +88,21 @@ export function AuthForm({ action, next }: { action: AuthAction; next?: string }
   // for their choice instead of redirecting.
   const [keyProblem, setKeyProblem] = useState<unknown>(null);
 
+  // Kept out of the mutation's variables and result: TanStack Query stores both in its cache.
+  const pendingKey = useRef<string | undefined>(undefined);
+
   const mutation = useMutation({
-    mutationFn: async ({ credentials, key }: { credentials: LoginRequest; key?: RawKey }) => {
-      // Registering does not sign in, so the login is a second request.
-      if (action === "sign-up") await apiPost("/api/v1/auth/register", credentials);
-      const { user } = await apiPost("/api/v1/auth/login", credentials, AuthResponse);
-      // The key is checked only once the cookies exist; a failure here must not undo the sign-in.
-      const keyCheck = key ? await verifyKey(key) : { ok: true as const };
-      return { user, key, keyCheck };
-    },
-    onSuccess: ({ user, key, keyCheck }) => {
-      if (key && keyCheck.ok) setKey(key);
-      if (!keyCheck.ok) setKeyProblem(keyCheck.error);
-      replaceSession(queryClient, user);
+    mutationFn: ({ credentials }: { credentials: LoginRequest }) =>
+      signIn(action, credentials, pendingKey.current),
+    gcTime: 0,
+    onSuccess: (result) => {
+      const key = pendingKey.current;
+      pendingKey.current = undefined;
+      const problem = completeSignIn(queryClient, setKey, result, key);
+      if (problem) setKeyProblem(problem);
     },
     onError: (error) => {
+      pendingKey.current = undefined;
       if (error instanceof ApiRequestError && error.status === 429) {
         cooldown.start(error.retryAfterSeconds ?? 30);
       }
@@ -134,13 +134,12 @@ export function AuthForm({ action, next }: { action: AuthAction; next?: string }
       return;
     }
     setFieldErrors({});
-    mutation.mutate({
-      credentials: result.data,
-      key: keyInput.status === "valid" ? keyInput.key : undefined,
-    });
+    pendingKey.current = keyInput.status === "valid" ? keyInput.key : undefined;
+    mutation.mutate({ credentials: result.data });
   }
 
   const busy = mutation.isPending || signedIn;
+  const keyVerified = mutation.data?.keyCheck.ok === true && storedKey !== null;
 
   if (signedIn && holdRedirect) {
     return <KeyRetryCard initialError={keyProblem} initialValue={keyValue} returnTo={returnTo} />;
@@ -161,9 +160,7 @@ export function AuthForm({ action, next }: { action: AuthAction; next?: string }
           )}
           {signedIn && (
             <Alert role="status">
-              {keyValue.trim()
-                ? "Signed in and key verified. Redirecting…"
-                : "Signed in. Redirecting…"}
+              {keyVerified ? "Signed in and key verified. Redirecting…" : "Signed in. Redirecting…"}
             </Alert>
           )}
 

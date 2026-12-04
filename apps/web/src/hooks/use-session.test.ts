@@ -13,6 +13,19 @@ test("replaceSession drops data cached for the previous user", () => {
   expect(queryClient.getQueryData(SESSION_KEY)).toEqual(user);
 });
 
+test("replaceSession drops mutations of the previous user", async () => {
+  const queryClient = new QueryClient();
+  await queryClient
+    .getMutationCache()
+    .build(queryClient, { mutationFn: async () => "old" })
+    .execute(undefined);
+  expect(queryClient.getMutationCache().getAll()).toHaveLength(1);
+
+  replaceSession(queryClient, null);
+
+  expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+});
+
 test("replaceSession(null) signs out and clears the cache", () => {
   const queryClient = new QueryClient();
   queryClient.setQueryData(["x"], 1);

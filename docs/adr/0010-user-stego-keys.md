@@ -53,10 +53,12 @@ key changes embedding, and how it travels to the worker.
 - `POST /api/v1/keys/verify` takes `{key}` and answers 204 for the active key, 400 `key_invalid` (malformed or
   unknown) or 403 `key_revoked`. It needs a session and the app's Origin, never echoes the key and has its own
   per-user rate limit (30 per 10 minutes). The sign-in form uses it so a mistyped key shows up at once, not on
-  the first encode.
+  the first encode. It runs `checkUserKey`, which does not touch `last_used_at`: a check at sign-in is not use
+  of the key, and the field should keep meaning "last encode or decode".
 - Issue, rotate and revoke share a per-user rate limit (20 per hour). `verifyUserKey(userId, rawKey)` in
   `apps/api/src/modules/keys/service.ts` is what encode and decode (#57) call; it answers `key_invalid` for a
   malformed or unknown key and `key_revoked` for a revoked one, and updates `last_used_at` on success.
+  `checkUserKey` gives the same verdict without that update.
 
 **Key placement (#57)**
 

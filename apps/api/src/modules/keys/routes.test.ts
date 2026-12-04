@@ -215,6 +215,9 @@ describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
         expect(res.status).toBe(204);
         expect(res.headers.get("cache-control")).toBe("no-store");
         expect(await res.text()).toBe("");
+        expect(
+          KeyStatus.parse(await (await a.request("GET", "/keys/active")).json()).lastUsedAt,
+        ).toBeNull();
       } finally {
         await stop();
       }
