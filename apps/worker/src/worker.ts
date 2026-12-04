@@ -40,6 +40,7 @@ const NO_RETRY = new Set([
   "invalid_params",
   "capacity_exceeded",
   "layer_conflict",
+  "cover_unsuitable",
   "image_too_large",
   "image_too_small",
   "quota_exceeded",

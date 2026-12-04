@@ -328,6 +328,7 @@ describe("worker", () => {
   test.each([
     ["layer_conflict", 2],
     ["capacity_exceeded", 1],
+    ["cover_unsuitable", 0],
     ["image_too_small", undefined],
   ])("a %s failure is final on the first attempt and passes its layer on", async (code, layer) => {
     const queue = fakeQueue([fakeJob("a")]);
@@ -498,6 +499,35 @@ describe("worker", () => {
       const last = fakeQueue([{ ...fakeJob("a"), attempts: 3 }]);
       await run({ queue: last, store, handler: failing }).done;
       expect(await store.get("op:op-a:message")).toBeNull();
+    });
+
+    test("the key is dropped from Redis with the message when the job fails for good", async () => {
+      const store = createMemoryStore();
+      await createMessageHandoff(store).putKey("op-a", new Uint8Array(32).fill(7), 60_000);
+      await store.set("op:op-a:message", '["hello"]', 60_000);
+      const queue = fakeQueue([fakeJob("a")]);
+      await run({
+        queue,
+        store,
+        handler: async () => {
+          throw new JobError("cover_unsuitable", { layer: 0 });
+        },
+      }).done;
+      expect(await store.get("op:op-a:key")).toBeNull();
+      expect(await store.get("op:op-a:message")).toBeNull();
+    });
+
+    test("the key survives a retryable failure and goes with the last attempt", async () => {
+      const store = createMemoryStore();
+      await createMessageHandoff(store).putKey("op-a", new Uint8Array(32).fill(7), 60_000);
+      const failing: JobHandler = async () => {
+        throw new Error("transient");
+      };
+      await run({ queue: fakeQueue([fakeJob("a")]), store, handler: failing }).done;
+      expect(await store.get("op:op-a:key")).not.toBeNull();
+      await run({ queue: fakeQueue([{ ...fakeJob("a"), attempts: 3 }]), store, handler: failing })
+        .done;
+      expect(await store.get("op:op-a:key")).toBeNull();
     });
 
     test("a job that lost its lease leaves the message to the new owner", async () => {

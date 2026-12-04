@@ -19,7 +19,7 @@ export {
   type Layer,
   LayerConflictError,
 } from "./layered.ts";
-export { type DwtQimParams, dwtQim } from "./methods/dwt-qim.ts";
+export { CoverUnsuitableError, type DwtQimParams, dwtQim } from "./methods/dwt-qim.ts";
 export { KOCH_ZHAO_DEFAULTS, type KochZhaoParams, kochZhao } from "./methods/koch-zhao.ts";
 export { type LsbParams, lsb } from "./methods/lsb.ts";
 export { ber, psnr, ssim } from "./metrics.ts";

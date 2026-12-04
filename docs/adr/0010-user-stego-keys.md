@@ -119,12 +119,32 @@ unchanged. `createMethod(selection, key?)` builds it for a request.
   frame header first and the rest later sees the same positions. Draws use the HMAC stream with
   rejection sampling as specified. Python `hmac`/`hashlib` reproduced the test vector (key `0x00..0x1f`,
   method id 1, capacity 1000: `445, 591, 749, 718, 664, 541, 745, 767`), and the unit test pins it.
-- **Embedding.** The inner method can only write a prefix of its bits, so `embed` reads the inner bits up to
-  the highest chosen slot, overwrites the chosen slots with the frame and writes the prefix back. The
-  other slots are written back with the values they already had. LSB leaves them alone. DCT and DWT
-  rewrite those values, which they can only do by re-quantising, so the image can change slightly outside
-  the chosen slots; the method contract suite and the round trips still pass. `extract(n)` reads up to
-  the highest of the first `n` positions and gathers them.
+- **Embedding.** The inner method can only write a prefix of its bits, and the highest of `n` random slots
+  is close to the capacity. Embedding that prefix would rewrite nearly the whole image for a short message
+  (first version: Koch-Zhao 42.7 dB plain became 34.7 dB keyed). So a method may report `slotBlocks`: slot
+  `i` owns the `size` x `size` pixel block at column `i % columns`, row `i / columns` of a block grid, and no
+  other slot reads or writes those pixels. Koch-Zhao reports 8 x 8 blocks and DWT-QIM `2^level` blocks (the
+  pixels of one coefficient of any band at that level; the Haar steps, the luma to RGB rounding and the
+  clamping retries are all per block, so blocks do not interact). `keyed` copies the block of frame bit `k`
+  into block `k` of a small gathered image, lets the inner method embed the frame as an ordinary prefix
+  there, and copies each block back into a copy of the original. The rest of the image stays byte for byte
+  the same, and unchosen slots are never embedded, so a saturated block elsewhere cannot make DWT-QIM
+  fail (`CoverUnsuitableError`, job error `cover_unsuitable`, is raised only for a chosen block that cannot
+  hold its bit). `extract(n)` gathers the same blocks and reads a prefix, which also avoids the transform
+  of the whole image. LSB has no such blocks (several slots share a pixel), so it keeps the older path: read
+  the inner bits up to the highest chosen slot, overwrite the chosen ones and write the prefix back; this
+  changes no unchosen bit, so its PSNR is unaffected. A method without `slotBlocks` falls back to that path.
+  Measured on a 512 x 512 gradient with a 64-character message (PSNR in dB):
+
+  | Method                         | Plain | Keyed, whole prefix (first version) | Keyed, payload blocks |
+  | ------------------------------ | ----- | ----------------------------------- | --------------------- |
+  | Koch-Zhao                      | 42.68 | 34.7                                | 42.68                 |
+  | DWT-QIM (LL, level 1, step 24) | 57.37 | 43.0                                | 57.68                 |
+  | LSB (1 bit per channel)        | 85.48 | about 85.5                          | 86.16                 |
+
+  Keyed PSNR is a little higher than plain for DWT and LSB because the frame bits land on slots that already
+  held the right value about half the time. The tests also check that the changed 8 x 8 blocks of Koch-Zhao
+  number at most the frame bits.
 - **Errors.** `InvalidKeyError` for a key that is not a 32-byte `Uint8Array` (its message holds no key
   material). `RangeError` when a bit count is above `capacityBits`, as in the method contract. The API
   answers `key_invalid` (400) or `key_revoked` (403) before the engine sees a key, and the worker maps an
@@ -139,10 +159,13 @@ unchanged. `createMethod(selection, key?)` builds it for a request.
   layers with the same key use unrelated permutations.
 - **Wrong key, no key.** The frame is read from other slots, so `reveal` reports `no-message` or
   `corrupted`, as for a clean image. A keyed image read without a key fails the same way.
-- **Cost.** 2048 x 2048 image, Bun 1.4.4 on the development machine. LSB 1 bit per channel with a 1 KB
-  message: hide 3 ms plain, 22 ms keyed; reveal 0 ms plain, 20 ms keyed. With a 64 KB message: hide 2 ms
-  plain, 88 ms keyed; reveal 1 ms plain, 33 ms keyed. Koch-Zhao 1 KB: hide 4 ms, 28 ms keyed. DWT-QIM
-  1 KB: hide 132 ms, 180 ms keyed. The time is the HMAC stream (about 32 bytes per hash) and the sparse map.
+- **Cost.** Bun 1.4.4 on the development machine. LSB on 2048 x 2048, 1 bit per channel: 1 KB hide 3 ms plain, 22 ms
+  keyed; reveal 0 ms plain, 20 ms keyed; 64 KB hide 2 ms plain, 88 ms keyed, reveal 1 ms plain, 33 ms keyed (HMAC
+  stream and sparse map). Koch-Zhao and DWT-QIM keyed work scales with the frame, not the image. Worst case,
+  `"auto"` decode of a 4096 x 4096 image with a short message, the three methods one after another: plain
+  316 ms (LSB 0, Koch-Zhao 0, DWT-QIM 316 for the whole-image transform); keyed about 79 ms (LSB 79,
+  Koch-Zhao 0, DWT-QIM 0), 36 ms for LSB on an image with no keyed message. Hiding a short message at 4096 x 4096:
+  Koch-Zhao 2 ms plain, 6 ms keyed; DWT-QIM 571 ms plain, 1 ms keyed; LSB 5 ms plain, 82 ms keyed.
 - **Transport.** `encode` and `decode` requests take an optional `key`. The API checks it with
   `verifyUserKey`, puts the 32 bytes into Redis under `op:{id}:key` with the message TTL, and stores only
   `keyed: true` in `operations.params`. `MessageHandoff.deleteMessage` drops the message and the key

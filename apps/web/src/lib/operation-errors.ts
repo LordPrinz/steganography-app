@@ -49,6 +49,8 @@ export function requestErrorMessage(error: unknown): string {
 const JOB_ERRORS: Record<string, string> = {
   capacity_exceeded: "The message does not fit in the image.",
   layer_conflict: "The layers disturb each other too much to share this image. Try fewer layers.",
+  cover_unsuitable:
+    "This image is too close to pure black or white for the chosen method. Try another method or image.",
   message_expired: "The message expired before the job ran. Submit it again.",
   key_expired: "The key expired before the job ran. Submit it again.",
   source_missing: "The source image was deleted.",

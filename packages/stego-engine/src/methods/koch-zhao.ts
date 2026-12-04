@@ -28,5 +28,6 @@ export function kochZhao({
     capacityBits: (width, height) => dctCapacityBits(width, height),
     embed: (image, bits) => dctEmbed(image, pair, strength, bits),
     extract: (image, bitCount) => dctExtract(image, pair, bitCount),
+    slotBlocks: (width) => ({ size: 8, columns: Math.floor(width / 8) }),
   };
 }

@@ -652,6 +652,23 @@ describe("keyed operations", () => {
     expect(ctx.created).toEqual([]);
   });
 
+  test("checks the key before looking at the image", async () => {
+    const { keyService } = await withKey();
+    const ctx = setup({ keys: keyService });
+    const missing = crypto.randomUUID();
+    const bad = `sk_${"A".repeat(43)}`;
+    await expect(
+      ctx.service.decode(USER, { imageId: missing, method: "auto", key: bad }),
+    ).rejects.toBeInstanceOf(KeyRejectedError);
+    await expect(
+      ctx.service.encode(USER, {
+        imageId: missing,
+        layers: [{ method: MethodSelection.parse({ id: "lsb" }), message: "x" }],
+        key: bad,
+      }),
+    ).rejects.toBeInstanceOf(KeyRejectedError);
+  });
+
   test("drops the key when the operation is not created", async () => {
     const { keyService, raw } = await withKey();
     const ctx = setup({ keys: keyService, create: async () => null });
