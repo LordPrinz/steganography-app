@@ -2,6 +2,7 @@ import {
   createMemoryImageRepository,
   createMemoryOperationRepository,
   createMemoryRefreshTokenRepository,
+  createMemoryUserKeyRepository,
   createMemoryUserRepository,
 } from "@stego/db/testing";
 import { createMemoryStore, createMemoryWake } from "@stego/kv";
@@ -22,6 +23,7 @@ export function testServerDeps(overrides: Partial<ServerDeps> = {}): ServerDeps 
     images: createMemoryImageRepository(),
     operations: createMemoryOperationRepository(),
     refreshTokens: createMemoryRefreshTokenRepository(),
+    userKeys: createMemoryUserKeyRepository(),
     jwtSecret: TEST_JWT_SECRET,
     appOrigin: TEST_ORIGIN,
     trustedProxies: new Set(),

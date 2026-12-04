@@ -3,6 +3,7 @@ import {
   createImageRepository,
   createOperationRepository,
   createRefreshTokenRepository,
+  createUserKeyRepository,
   createUserRepository,
 } from "@stego/db";
 import { createRedisStore, createRedisWakePublisher, keepConnected } from "@stego/kv";
@@ -31,6 +32,7 @@ const server = createServer({
   images: createImageRepository(db),
   operations: createOperationRepository(db),
   refreshTokens: createRefreshTokenRepository(db),
+  userKeys: createUserKeyRepository(db),
   jwtSecret: env.JWT_SECRET,
   appOrigin: env.APP_ORIGIN,
   trustedProxies: env.TRUSTED_PROXIES,

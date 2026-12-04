@@ -42,6 +42,18 @@ key changes embedding, and how it travels to the worker.
   `issue` gives `issued | has_active | hash_taken`, `rotate` gives `rotated | no_active | hash_taken`,
   `revokeActive` gives `revoked | no_active`. Hashing stays with the caller, as for refresh tokens.
 
+**Delivery (#56)**
+
+- `POST /api/v1/keys` issues the first key (409 `key_exists` when one is active), `POST /api/v1/keys/rotate`
+  replaces it (404 when there is none), `DELETE /api/v1/keys/active` revokes it (204, 404 when none) and
+  `GET /api/v1/keys/active` returns `{fingerprint, createdAt, lastUsedAt}`. Only issue and rotate return the
+  raw key, once, with `Cache-Control: no-store`. Sign-up does not issue a key; the user asks for it.
+- If the response carrying a new key is lost, the key is unusable to everyone, and the user rotates. The
+  service retries once when a generated hash is already stored.
+- Issue, rotate and revoke share a per-user rate limit (20 per hour). `verifyUserKey(userId, rawKey)` in
+  `apps/api/src/modules/keys/service.ts` is what encode and decode (#57) call; it answers `key_invalid` for a
+  malformed or unknown key and `key_revoked` for a revoked one, and updates `last_used_at` on success.
+
 **Key placement (#57)**
 
 - `keyed(method, key)` wraps a `ConfiguredMethod` like the error-correcting wrapper in ADR 6. It
