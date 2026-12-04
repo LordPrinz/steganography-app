@@ -3,7 +3,7 @@ import { ApiError, IssuedKey, KeyStatus } from "@stego/contracts";
 import type { UserKeyRepository } from "@stego/db";
 import { createTestDatabase } from "@stego/db/testing";
 import { createServer, type ServerDeps } from "../../app.ts";
-import { Client, keyBackends } from "../../testing/key-client.ts";
+import { Client, keyBackends, postgresOverrides } from "../../testing/key-client.ts";
 import { testServerDeps } from "../../testing/server-deps.ts";
 import { hashKey } from "./generate.ts";
 import { createKeyService } from "./service.ts";
@@ -279,8 +279,7 @@ describe.each(backends)("key distribution (%s)", (_name, makeOverrides) => {
 describe.skipIf(!testDb)("key distribution after account deletion (postgres)", () => {
   test("a deleted user's key no longer verifies and does not leak to others", async () => {
     const sql = testDb?.sql as NonNullable<typeof testDb>["sql"];
-    const [, postgres] = backends as [unknown, (typeof backends)[number]];
-    const overrides = await postgres[1]();
+    const overrides = await postgresOverrides(sql);
     const deps = testServerDeps(overrides);
     const server = createServer(deps);
     try {

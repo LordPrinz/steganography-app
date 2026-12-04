@@ -12,24 +12,24 @@ import { TEST_ORIGIN } from "./server-deps.ts";
 
 export const PASSWORD = "correct horse battery";
 
+type Sql = NonNullable<TestDatabase["sql"]>;
+
+/** Postgres repositories on a freshly truncated database. */
+export async function postgresOverrides(sql: Sql): Promise<Partial<ServerDeps>> {
+  await sql`TRUNCATE users CASCADE`;
+  return {
+    users: createUserRepository(sql),
+    refreshTokens: createRefreshTokenRepository(sql),
+    images: createImageRepository(sql),
+    userKeys: createUserKeyRepository(sql),
+  };
+}
+
 /** Memory repositories, plus Postgres ones (truncated per run) when a test database is configured. */
 export function keyBackends(testDb: TestDatabase | undefined) {
   const backends: [string, () => Promise<Partial<ServerDeps>>][] = [["memory", async () => ({})]];
   const sql = testDb?.sql;
-  if (sql) {
-    backends.push([
-      "postgres",
-      async () => {
-        await sql`TRUNCATE users CASCADE`;
-        return {
-          users: createUserRepository(sql),
-          refreshTokens: createRefreshTokenRepository(sql),
-          images: createImageRepository(sql),
-          userKeys: createUserKeyRepository(sql),
-        };
-      },
-    ]);
-  }
+  if (sql) backends.push(["postgres", () => postgresOverrides(sql)]);
   return backends;
 }
 

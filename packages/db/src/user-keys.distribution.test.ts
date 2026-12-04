@@ -31,6 +31,7 @@ describe.skipIf(!testDb)("postgres", () => {
   const newUser = async () =>
     (await createUserRepository(db).create(`user${counter++}@x.io`, "hash"))?.id ?? "";
 
+  // Applies to every test in this describe, including the contract suite registered below.
   beforeEach(async () => {
     await db`TRUNCATE users CASCADE`;
   });
@@ -78,6 +79,8 @@ describe.skipIf(!testDb)("postgres", () => {
     const user = await newUser();
     await keys.issue(user, hashOf(1));
 
+    // The failure injector: "not-a-hash" violates the key_hash CHECK constraint, so the rotate transaction
+    // errors out and must roll back, including the revocation of the old key.
     await expect(keys.rotate(user, "not-a-hash")).rejects.toThrow();
 
     const active = await keys.findActiveByUser(user);
