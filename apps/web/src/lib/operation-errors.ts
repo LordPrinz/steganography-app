@@ -1,6 +1,7 @@
 import type { StegoMethod } from "@stego/contracts";
 import { ApiRequestError } from "@/lib/api.ts";
 import { formatWait } from "@/lib/auth-errors.ts";
+import { KEY_EXPIRED_MESSAGE, keyRefusalMessage } from "@/lib/key-errors.ts";
 import { METHOD_INFO } from "@/lib/methods.ts";
 
 export interface CapacityRefusal {
@@ -32,6 +33,9 @@ export function requestErrorMessage(error: unknown): string {
     const where = refusal.method ? ` for ${METHOD_INFO[refusal.method].label}` : "";
     return `The message is too long${where}: ${refusal.needed} bytes, but the image holds ${refusal.available}.`;
   }
+  const keyMessage = keyRefusalMessage(error);
+  if (keyMessage) return keyMessage;
+  if (error.code === "key_expired") return KEY_EXPIRED_MESSAGE;
   if (error.status === 0) return "Could not reach the server. Check your connection and try again.";
   if (error.status === 429) {
     const wait = error.retryAfterSeconds
@@ -52,7 +56,7 @@ const JOB_ERRORS: Record<string, string> = {
   cover_unsuitable:
     "This image is too close to pure black or white for the chosen method. Try another method or image.",
   message_expired: "The message expired before the job ran. Submit it again.",
-  key_expired: "The key expired before the job ran. Submit it again.",
+  key_expired: KEY_EXPIRED_MESSAGE,
   source_missing: "The source image was deleted.",
   invalid_image: "The image could not be read.",
   image_too_large: "The image is too large.",

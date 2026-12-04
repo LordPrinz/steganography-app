@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { FlaskConical, History, Images, LockKeyhole, ScanSearch } from "lucide-react";
+import { FlaskConical, History, Images, KeyRound, LockKeyhole, ScanSearch } from "lucide-react";
 
 export type NavItem = {
   href: string;
@@ -38,6 +38,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
     label: "History",
     description: "Past encode, decode and lab runs.",
     icon: History,
+  },
+  {
+    href: "/key",
+    label: "Key",
+    description: "Create, rotate or revoke your secret stego key.",
+    icon: KeyRound,
   },
 ];
 

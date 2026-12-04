@@ -103,6 +103,15 @@ describe("key service", () => {
     expect((await keys.status(USER))?.lastUsedAt).toBe(first as string);
   });
 
+  test("checkUserKey gives the verdict without touching lastUsedAt", async () => {
+    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
+    const issued = await keys.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    expect((await keys.checkUserKey(USER, issued.key.key)).ok).toBe(true);
+    expect((await keys.checkUserKey(USER, "nonsense")).ok).toBe(false);
+    expect((await keys.status(USER))?.lastUsedAt).toBeNull();
+  });
+
   test("concurrent issue yields one key and one has_active", async () => {
     const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
     const results = await Promise.all([keys.issue(USER), keys.issue(USER)]);

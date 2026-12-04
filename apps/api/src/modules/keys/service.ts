@@ -20,6 +20,8 @@ export interface KeyService {
   status(userId: string): Promise<KeyStatus | null>;
   /** Checks a presented key against the user's own keys (owner-scoped); used by encode and decode (#57). */
   verifyUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
+  /** Same verdict as `verifyUserKey` but leaves `last_used_at` alone: for "is this my key?" checks, not real use. */
+  checkUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
 }
 
 /** Another key already stores the hash of 256 random bits: not a real collision, so one retry is plenty. */
@@ -28,6 +30,15 @@ const HASH_TAKEN_ATTEMPTS = 2;
 export function createKeyService({ keys, generate = generateKey }: KeyServiceDeps): KeyService {
   function issued(raw: string, row: { fingerprint: string; created_at: Date }): IssuedKey {
     return { key: raw, fingerprint: row.fingerprint, createdAt: row.created_at.toISOString() };
+  }
+
+  async function check(userId: string, rawKey: string): Promise<VerifyOutcome> {
+    const hash = hashKey(rawKey);
+    if (!hash) return { ok: false, error: "key_invalid" };
+    const key = await keys.findByUserAndHash(userId, hash);
+    if (!key) return { ok: false, error: "key_invalid" };
+    if (key.revoked_at) return { ok: false, error: "key_revoked" };
+    return { ok: true, keyId: key.id };
   }
 
   return {
@@ -65,14 +76,12 @@ export function createKeyService({ keys, generate = generateKey }: KeyServiceDep
       };
     },
 
+    checkUserKey: check,
+
     async verifyUserKey(userId, rawKey) {
-      const hash = hashKey(rawKey);
-      if (!hash) return { ok: false, error: "key_invalid" };
-      const key = await keys.findByUserAndHash(userId, hash);
-      if (!key) return { ok: false, error: "key_invalid" };
-      if (key.revoked_at) return { ok: false, error: "key_revoked" };
-      await keys.markUsed(key.id);
-      return { ok: true, keyId: key.id };
+      const outcome = await check(userId, rawKey);
+      if (outcome.ok) await keys.markUsed(outcome.keyId);
+      return outcome;
     },
   };
 }

@@ -224,3 +224,30 @@ describe("api client", () => {
     expect(error).toMatchObject({ status: 409, code: "operation_active", details: { a: 1 } });
   });
 });
+
+describe("api client delete", () => {
+  test("sends DELETE and resolves on 204", async () => {
+    const seen: { path: string; method?: string }[] = [];
+    const client = createApiClient({
+      fetch: async (path, init) => {
+        seen.push({ path, method: init?.method });
+        return new Response(null, { status: 204 });
+      },
+      refreshClock: { get: () => 0, set: () => undefined },
+    });
+    await client.delete("/api/v1/keys/active");
+    expect(seen).toEqual([{ path: "/api/v1/keys/active", method: "DELETE" }]);
+  });
+
+  test("throws the API error on a 404", async () => {
+    const client = createApiClient({
+      fetch: async () =>
+        Response.json({ error: { code: "not_found", message: "No active key" } }, { status: 404 }),
+      refreshClock: { get: () => 0, set: () => undefined },
+    });
+    await expect(client.delete("/api/v1/keys/active")).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    });
+  });
+});

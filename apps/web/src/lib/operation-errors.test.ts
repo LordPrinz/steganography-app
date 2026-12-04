@@ -64,3 +64,26 @@ test("jobErrorMessage maps codes and names the failed layer", () => {
   expect(jobErrorMessage("something_new")).toBe("The job failed. Try again.");
   expect(jobErrorMessage(null)).toBe("The job failed. Try again.");
 });
+
+describe("key errors", () => {
+  test("requestErrorMessage explains a refused key", () => {
+    expect(requestErrorMessage(new ApiRequestError(400, "key_invalid", "api text"))).toContain(
+      "not valid for your account",
+    );
+    expect(requestErrorMessage(new ApiRequestError(403, "key_revoked", "api text"))).toContain(
+      "revoked or rotated",
+    );
+  });
+
+  test("requestErrorMessage covers an expired key", () => {
+    expect(requestErrorMessage(new ApiRequestError(410, "key_expired", "api text"))).toBe(
+      "The key expired before the job ran. Submit it again.",
+    );
+  });
+
+  test("jobErrorMessage keeps the key_expired text", () => {
+    expect(jobErrorMessage("key_expired")).toBe(
+      "The key expired before the job ran. Submit it again.",
+    );
+  });
+});

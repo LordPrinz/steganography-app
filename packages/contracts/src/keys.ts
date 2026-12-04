@@ -23,3 +23,10 @@ export type KeyStatus = z.infer<typeof KeyStatus>;
 /** Error codes for a presented key that is not the caller's active key (ADR 10). */
 export const KeyErrorCode = z.enum(["key_invalid", "key_revoked"]);
 export type KeyErrorCode = z.infer<typeof KeyErrorCode>;
+
+/**
+ * Body of `POST /keys/verify`. The key is only length-bounded here: a malformed key is answered with
+ * `key_invalid`, the same as an unknown one, so the route never reveals which check it failed.
+ */
+export const KeyVerifyRequest = z.strictObject({ key: z.string().max(256) });
+export type KeyVerifyRequest = z.infer<typeof KeyVerifyRequest>;

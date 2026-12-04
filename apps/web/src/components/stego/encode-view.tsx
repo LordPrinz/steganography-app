@@ -14,6 +14,7 @@ import { Layers, Loader2, Plus, RotateCcw, ScanSearch, Trash2 } from "lucide-rea
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
+import { KeyCard } from "@/components/keys/key-card.tsx";
 import { CapacityMeter } from "@/components/stego/capacity-meter.tsx";
 import { ImageCompare } from "@/components/stego/image-compare.tsx";
 import { ImagePicker } from "@/components/stego/image-picker.tsx";
@@ -34,10 +35,12 @@ import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { useKeyDraft } from "@/hooks/use-key-draft.ts";
 import { isFinished, useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
 import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
+import { keyRefusalMessage } from "@/lib/key-errors.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { capacityRefusal, requestErrorMessage } from "@/lib/operation-errors.ts";
 
@@ -82,6 +85,7 @@ function EncodeForm({
   const { image, setImage, loading, notFound } = usePickedImage(initialImageId);
   const [layers, setLayers] = useState<LayerDraft[]>(() => [newLayer("lsb")]);
   const cooldown = useCooldown();
+  const keyDraft = useKeyDraft();
 
   const submit = useMutation({
     mutationFn: (body: EncodeRequest) =>
@@ -108,8 +112,13 @@ function EncodeForm({
       ok: !paramsError && layer.message.length > 0 && capacity !== null && used <= capacity,
     };
   });
+  const keyRefused = keyRefusalMessage(submit.error);
   const canSubmit =
-    image !== null && checks.every((c) => c.ok) && !submit.isPending && cooldown.secondsLeft === 0;
+    image !== null &&
+    checks.every((c) => c.ok) &&
+    !keyDraft.blocked &&
+    !submit.isPending &&
+    cooldown.secondsLeft === 0;
 
   function update(key: number, patch: Partial<LayerDraft>) {
     submit.reset();
@@ -122,6 +131,7 @@ function EncodeForm({
     submit.mutate({
       imageId: image.id,
       layers: layers.map((l) => ({ method: l.method, message: l.message })),
+      ...(keyDraft.key && { key: keyDraft.key }),
     });
   }
 
@@ -204,7 +214,16 @@ function EncodeForm({
         </CardContent>
       </Card>
 
-      {submit.isError && (
+      <KeyCard
+        step={3}
+        verb="hide"
+        draft={keyDraft}
+        error={keyRefused}
+        disabled={submit.isPending}
+        onEdit={submit.reset}
+      />
+
+      {submit.isError && !keyRefused && (
         <Alert variant="destructive" role="alert">
           {requestErrorMessage(submit.error)}
         </Alert>
