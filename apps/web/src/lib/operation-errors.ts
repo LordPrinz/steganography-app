@@ -50,6 +50,7 @@ const JOB_ERRORS: Record<string, string> = {
   capacity_exceeded: "The message does not fit in the image.",
   layer_conflict: "The layers disturb each other too much to share this image. Try fewer layers.",
   message_expired: "The message expired before the job ran. Submit it again.",
+  key_expired: "The key expired before the job ran. Submit it again.",
   source_missing: "The source image was deleted.",
   invalid_image: "The image could not be read.",
   image_too_large: "The image is too large.",

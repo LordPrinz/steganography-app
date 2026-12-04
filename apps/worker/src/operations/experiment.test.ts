@@ -99,6 +99,9 @@ function fixture() {
         if (message === null) throw new JobError("message_expired");
         return Array.isArray(message) ? message : [message];
       },
+      key: async () => {
+        throw new JobError("key_expired");
+      },
       reveal: async () => {},
     };
   }

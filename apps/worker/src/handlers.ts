@@ -13,6 +13,11 @@ export interface JobContext {
    */
   messages(): Promise<string[]>;
   /**
+   * The user's raw key of a keyed job (`params.keyed`), 32 bytes. Throws `JobError("key_expired")` when it
+   * is gone, which fails the job without a retry. Keep it out of errors, logs and results.
+   */
+  key(): Promise<Uint8Array>;
+  /**
    * Hands what a decode found, by method id, to the user through Redis; it expires on its own and
    * never reaches Postgres.
    */

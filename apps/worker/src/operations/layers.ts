@@ -5,17 +5,26 @@ import {
   type ConfiguredMethod,
   createMethod,
   hideLayered,
+  InvalidKeyError,
   LayerConflictError,
   type RgbaImage,
 } from "@stego/engine";
 
-/** Builds the methods of a job's selections; parameters the engine rejects fail the job for good. */
-export function buildMethods(selections: readonly MethodSelection[]): ConfiguredMethod[] {
+/**
+ * Builds the methods of a job's selections, keyed when the job has a user key (ADR 10); parameters or a
+ * key the engine rejects fail the job for good.
+ */
+export function buildMethods(
+  selections: readonly MethodSelection[],
+  key?: Uint8Array,
+): ConfiguredMethod[] {
   return selections.map((selection) => {
     try {
-      return createMethod(selection);
+      return createMethod(selection, key);
     } catch (error) {
-      if (error instanceof RangeError) throw new JobError("invalid_params", { cause: error });
+      if (error instanceof RangeError || error instanceof InvalidKeyError) {
+        throw new JobError("invalid_params", { cause: error });
+      }
       throw error;
     }
   });

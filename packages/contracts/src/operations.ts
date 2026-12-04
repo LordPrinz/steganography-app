@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ExperimentProgress, ExperimentResult, ExperimentResultSummary } from "./experiments.ts";
 import { ImageDetail, MAX_PAGE_SIZE } from "./images.ts";
 import { JobStatus } from "./jobs.ts";
+import { RawKey } from "./keys.ts";
 import { StegoMethod } from "./methods.ts";
 import { LayerList, MAX_LAYERS, MethodSelection, MethodSelectionList } from "./selections.ts";
 
@@ -16,6 +17,8 @@ export const EncodeRequest = z.strictObject({
   imageId: z.uuid(),
   /** One message per layer, each with its own method; the engine fixes the embedding order. */
   layers: LayerList,
+  /** The user's active key (ADR 10): the bits go to key-derived positions. Never stored, only handed to the worker. */
+  key: RawKey.optional(),
 });
 export type EncodeRequest = z.infer<typeof EncodeRequest>;
 
@@ -27,13 +30,21 @@ export const DecodeRequest = z.strictObject({
    * selection). Every layer found is revealed.
    */
   method: z.union([z.literal("auto"), MethodSelection, MethodSelectionList]),
+  /** The user's active key, if the message was hidden with one; never stored, only handed to the worker. */
+  key: RawKey.optional(),
 });
 export type DecodeRequest = z.infer<typeof DecodeRequest>;
 
 /** What the encode job reads from `operations.params`: the layers' methods in request order, no messages. */
-export const EncodeParams = z.object({ layers: z.array(MethodSelection).min(1).max(MAX_LAYERS) });
+export const EncodeParams = z.object({
+  layers: z.array(MethodSelection).min(1).max(MAX_LAYERS),
+  /** Set when the job hides with the user's key; the key itself travels through Redis only. */
+  keyed: z.literal(true).optional(),
+});
 export type EncodeParams = z.infer<typeof EncodeParams>;
-export const DecodeParams = DecodeRequest.pick({ method: true });
+export const DecodeParams = DecodeRequest.pick({ method: true }).extend({
+  keyed: z.literal(true).optional(),
+});
 
 export const OperationType = z.enum(["encode", "decode", "experiment"]);
 export type OperationType = z.infer<typeof OperationType>;

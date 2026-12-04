@@ -3,6 +3,7 @@ import {
   ExperimentImageTooLargeError,
   ExperimentImageTooSmallError,
   InvalidMethodError,
+  KeyRejectedError,
   MessageTooLargeError,
   OperationActiveError,
   SourceNotFoundError,
@@ -28,6 +29,11 @@ export async function refuse<T>(call: Promise<T>): Promise<T> {
 function refusal(error: unknown): unknown {
   if (error instanceof SourceNotFoundError) {
     return new HttpError(404, "image_not_found", "Image not found");
+  }
+  if (error instanceof KeyRejectedError) {
+    return error.code === "key_revoked"
+      ? new HttpError(403, "key_revoked", "This key was revoked or rotated")
+      : new HttpError(400, "key_invalid", "This is not a valid key for your account");
   }
   if (error instanceof InvalidMethodError) {
     return new HttpError(400, "invalid_request", "The method parameters are not valid");

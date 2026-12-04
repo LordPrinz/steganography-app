@@ -17,12 +17,18 @@ export function generateKey(): GeneratedKey {
   return { raw: KEY_PREFIX + Buffer.from(bytes).toString("base64url"), hash: sha256Hex(bytes) };
 }
 
-/** The storage hash of a presented key, or null when it is not a well-formed key. */
-export function hashKey(raw: string): string | null {
+/** The 32 key bytes of a presented key, or null when it is not a well-formed key. */
+export function decodeKey(raw: string): Uint8Array | null {
   if (!raw.startsWith(KEY_PREFIX) || raw.length !== KEY_PREFIX.length + ENCODED_LENGTH) return null;
   const encoded = raw.slice(KEY_PREFIX.length);
   const bytes = Buffer.from(encoded, "base64url");
   // Buffer decoding is lenient; the round trip rejects padding, stray characters and non-canonical tails.
   if (bytes.length !== KEY_BYTES || bytes.toString("base64url") !== encoded) return null;
-  return sha256Hex(bytes);
+  return new Uint8Array(bytes);
+}
+
+/** The storage hash of a presented key, or null when it is not a well-formed key. */
+export function hashKey(raw: string): string | null {
+  const bytes = decodeKey(raw);
+  return bytes && sha256Hex(bytes);
 }

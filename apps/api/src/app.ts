@@ -93,6 +93,7 @@ export function createServer({
     images,
     imageUrls: imageService,
     handoff: createMessageHandoff(kv),
+    keys: keyService,
     wake,
     kv,
     progress: createProgressStore(kv),

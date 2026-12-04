@@ -105,3 +105,51 @@ key changes embedding, and how it travels to the worker.
   image with no message. The distinct `key_revoked` and `key_invalid` errors are checked before any
   decoding and concern only the caller's own keys, so they do not reveal whether an image holds a
   message or who owns it.
+
+## Engine mapping (#57)
+
+`keyed(method, key)` is in `packages/stego-engine/src/keyed/keyed.ts` and uses the construction above
+unchanged. `createMethod(selection, key?)` builds it for a request.
+
+- **Positions.** Frame bit `i` is stored in slot `perm[i]`, where `perm` is a permutation of
+  `0..capacityBits-1`. The shuffle is a forward Fisher-Yates that stops early: step `i` draws `r` below
+  `capacity - i` and takes the value at index `i + r`. Swaps are kept in a sparse map, so computing
+  `perm[0..n-1]` costs `n` draws and `O(n)` memory, whatever the capacity (LSB on a 4096 x 4096 image
+  has about 50 million slots). The first `n` entries do not depend on how many are drawn, so reading a
+  frame header first and the rest later sees the same positions. Draws use the HMAC stream with
+  rejection sampling as specified. Python `hmac`/`hashlib` reproduced the test vector (key `0x00..0x1f`,
+  method id 1, capacity 1000: `445, 591, 749, 718, 664, 541, 745, 767`), and the unit test pins it.
+- **Embedding.** The inner method can only write a prefix of its bits, so `embed` reads the inner bits up to
+  the highest chosen slot, overwrites the chosen slots with the frame and writes the prefix back. The
+  other slots are written back with the values they already had. LSB leaves them alone. DCT and DWT
+  rewrite those values, which they can only do by re-quantising, so the image can change slightly outside
+  the chosen slots; the method contract suite and the round trips still pass. `extract(n)` reads up to
+  the highest of the first `n` positions and gathers them.
+- **Errors.** `InvalidKeyError` for a key that is not a 32-byte `Uint8Array` (its message holds no key
+  material). `RangeError` when a bit count is above `capacityBits`, as in the method contract. The API
+  answers `key_invalid` (400) or `key_revoked` (403) before the engine sees a key, and the worker maps an
+  engine error on a key to `invalid_params`.
+- **Order of wrappers.** `keyed` goes innermost, directly over the raw method, and error correction on
+  top: `withErrorCorrection(keyed(method, key), code)`. The coded bits are then the ones that are
+  shuffled, so one damaged region (a JPEG block, a resized area) lands in many codewords, each with a
+  few errors, instead of many errors in one. It also keeps `errorCorrectionOf(method).inner` equal to the
+  keyed raw channel, so the lab's channel BER still measures what the method read. `createMethod` builds
+  it this way.
+- **Layered images (ADR 9).** Each layer is keyed on its own. The seed contains the method id, so two
+  layers with the same key use unrelated permutations.
+- **Wrong key, no key.** The frame is read from other slots, so `reveal` reports `no-message` or
+  `corrupted`, as for a clean image. A keyed image read without a key fails the same way.
+- **Cost.** 2048 x 2048 image, Bun 1.4.4 on the development machine. LSB 1 bit per channel with a 1 KB
+  message: hide 3 ms plain, 22 ms keyed; reveal 0 ms plain, 20 ms keyed. With a 64 KB message: hide 2 ms
+  plain, 88 ms keyed; reveal 1 ms plain, 33 ms keyed. Koch-Zhao 1 KB: hide 4 ms, 28 ms keyed. DWT-QIM
+  1 KB: hide 132 ms, 180 ms keyed. The time is the HMAC stream (about 32 bytes per hash) and the sparse map.
+- **Transport.** `encode` and `decode` requests take an optional `key`. The API checks it with
+  `verifyUserKey`, puts the 32 bytes into Redis under `op:{id}:key` with the message TTL, and stores only
+  `keyed: true` in `operations.params`. `MessageHandoff.deleteMessage` drops the message and the key
+  together, when the job ends for good or was never created. The worker reads the key with
+  `JobContext.key()` (`key_expired`, not retried, when it is gone), and builds every method of the job with
+  it, including each method that `"auto"` tries. A decode that sets `keyed` needs the key even when the image
+  has no keyed message; the result is then a normal "nothing found".
+- **Out of scope.** Lab experiments take no key, so they measure the unkeyed methods; keyed placement does
+  not change how data survives JPEG, resizing or blur, only where it sits. The key is not part of the image,
+  so the user must say whether a decode is keyed.

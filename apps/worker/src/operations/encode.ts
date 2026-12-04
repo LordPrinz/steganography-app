@@ -64,7 +64,10 @@ export function createEncodeHandler({ images, operations, storage }: EncodeDeps)
   return async ({ operation }, context) => {
     const params = EncodeParams.safeParse(operation.params);
     if (!params.success) throw new JobError("invalid_params");
-    const methods = buildMethods(params.data.layers);
+    const methods = buildMethods(
+      params.data.layers,
+      params.data.keyed ? await context.key() : undefined,
+    );
 
     const messages = await context.messages();
     if (messages.length !== methods.length) throw new JobError("invalid_params");
