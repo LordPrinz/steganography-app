@@ -139,3 +139,83 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run build
+
+  e2e:
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: stego
+          POSTGRES_PASSWORD: stego
+          POSTGRES_DB: stego
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stego"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      # No password: the service is reachable only from this job.
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      rustfs:
+        image: rustfs/rustfs:1.0.4
+        env:
+          RUSTFS_ACCESS_KEY: stego
+          RUSTFS_SECRET_KEY: stego-secret
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "curl -fs http://localhost:9000/health"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      # The API and the worker read this file. TRUSTED_PROXIES lets the tests give each run its own client IP.
+      - name: Write .env
+        run: |
+          cat > .env <<EOF
+          DATABASE_URL=postgres://stego:stego@localhost:5432/stego
+          JWT_SECRET=$(openssl rand -base64 48)
+          APP_ORIGIN=http://localhost:3000
+          TRUSTED_PROXIES=127.0.0.1,::1
+          REDIS_URL=redis://localhost:6379/0
+          S3_ENDPOINT=http://localhost:9000
+          S3_BUCKET=stego
+          S3_ACCESS_KEY_ID=stego
+          S3_SECRET_ACCESS_KEY=stego-secret
+          EOF
+      - name: Create the bucket
+        run: |
+          curl -fsS -o /dev/null -X PUT --aws-sigv4 aws:amz:us-east-1:s3 \
+            --user stego:stego-secret http://localhost:9000/stego
+      - run: bun run db:migrate
+      - run: bun run build
+      - run: bunx playwright install --with-deps chromium
+        working-directory: tools/e2e
+      - run: bun run test
+        working-directory: tools/e2e
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            tools/e2e/playwright-report/
+            tools/e2e/test-results/
+          retention-days: 7
