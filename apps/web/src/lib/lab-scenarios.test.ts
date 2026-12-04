@@ -203,3 +203,22 @@ test("scenario descriptions", () => {
   expect(describeScenario([...chain])).toBe("Resize ×0.5 → JPEG q75");
   expect(shortScenario([...chain])).toBe("×0.5→q75");
 });
+
+describe("decimal comma", () => {
+  test("a list entry like 0,5 asks for a dot", () => {
+    const built = buildScenarios({ ...emptyDraft(), baseline: false, resize: "0,5" });
+    expect(built.errors).toEqual(["Resize: use a dot as the decimal separator (0.5, not 0,5)"]);
+    expect(built.scenarios).toEqual([]);
+  });
+  test("a chain step like 0,5 asks for a dot", () => {
+    const chain = {
+      ...newChain(),
+      steps: [{ ...newStep(), type: "resize" as const, value: "0,5" }],
+    };
+    const built = buildScenarios({ ...emptyDraft(), baseline: false, chains: [chain] });
+    expect(built.errors[0]).toContain("use a dot as the decimal separator");
+  });
+  test("ordinary comma lists still work", () => {
+    expect(buildScenarios({ ...emptyDraft(), baseline: false, jpeg: "90,75" }).errors).toEqual([]);
+  });
+});

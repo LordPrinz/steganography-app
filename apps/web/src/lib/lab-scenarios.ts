@@ -138,6 +138,10 @@ export function draftFromScenarios(scenarios: readonly Scenario[]): ScenarioDraf
 /** The scenarios mode A runs, as a draft the user can start from in mode B. */
 export const defaultDraft = (): ScenarioDraft => draftFromScenarios(DEFAULT_SCENARIOS);
 
+const DECIMAL_COMMA_ERROR = "use a dot as the decimal separator (0.5, not 0,5)";
+/** "0,5" in a list: a zero is never a valid value, so a comma right after one is a decimal comma. */
+const DECIMAL_COMMA = /(^|[\s;])0,\d/;
+
 /** Numbers separated by commas, semicolons or spaces. Tokens that are not numbers are returned apart. */
 export function parseNumberList(text: string): { values: number[]; invalid: string[] } {
   const values: number[] = [];
@@ -177,6 +181,10 @@ export function buildScenarios(draft: ScenarioDraft): BuiltScenarios {
   if (draft.baseline) add([]);
 
   for (const type of ATTACK_TYPES) {
+    if (DECIMAL_COMMA.test(draft[type])) {
+      errors.push(`${ATTACK_INFO[type].name}: ${DECIMAL_COMMA_ERROR}`);
+      continue;
+    }
     const { values, invalid } = parseNumberList(draft[type]);
     if (invalid.length > 0) {
       errors.push(
@@ -204,7 +212,9 @@ export function buildScenarios(draft: ScenarioDraft): BuiltScenarios {
         errors.push(
           text === ""
             ? `Chain ${c + 1}, step ${s + 1}: enter a ${ATTACK_INFO[step.type].field}`
-            : `Chain ${c + 1}, step ${s + 1}: ${ATTACK_ERROR[step.type].toLowerCase()}`,
+            : /^\d+,\d+$/.test(text)
+              ? `Chain ${c + 1}, step ${s + 1}: ${DECIMAL_COMMA_ERROR}`
+              : `Chain ${c + 1}, step ${s + 1}: ${ATTACK_ERROR[step.type].toLowerCase()}`,
         );
       }
     });

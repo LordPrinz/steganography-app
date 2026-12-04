@@ -3,7 +3,7 @@
 import type { Experiment } from "@stego/contracts";
 import { ChevronLeft, ChevronRight, ExternalLink, ImageOff, ScanSearch } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SeriesKey } from "@/components/lab/series-style.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -57,6 +57,12 @@ export function VariantGallery({
   // Images whose presigned URL stopped working while the page stayed open.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   const markBroken = (id: string) => setBroken((s) => new Set(s).add(id));
+  // Fresh presigned URLs (a reload) get another chance.
+  const urls = Object.values(experiment.variantImages)
+    .map((v) => v.url)
+    .join("\n");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the URLs change
+  useEffect(() => setBroken(new Set()), [urls]);
 
   const index = items.findIndex((i) => i.key === selected);
   const current = index >= 0 ? items[index] : undefined;
@@ -68,7 +74,15 @@ export function VariantGallery({
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
           {missing} of {items.length} previews are unavailable. Attacked images are kept for a day,
           and an image that is too large or over your storage limit is never kept.
-          <Button variant="outline" size="xs" onClick={onRefresh} disabled={refreshing}>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              setBroken(new Set());
+              onRefresh();
+            }}
+            disabled={refreshing}
+          >
             Reload previews
           </Button>
         </p>

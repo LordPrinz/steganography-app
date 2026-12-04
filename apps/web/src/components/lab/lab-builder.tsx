@@ -40,6 +40,7 @@ import {
 } from "@/lib/lab-scenarios.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO } from "@/lib/methods.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
+import { formatSelection } from "@/lib/operation-format.ts";
 import { cn } from "@/lib/utils.ts";
 
 type Mode = "A" | "B";
@@ -103,6 +104,7 @@ export function LabBuilder({
     : null;
   const variants = mode === "A" ? variantCount("A", 0) : built.scenarios.length;
   const tooMany = variants > MAX_EXPERIMENT_VARIANTS;
+  // `capacityBytes` already takes ECC overhead, the frame and the codec's message cap into account.
   const fits = capacity !== null && used <= capacity.capacity;
   const canSubmit =
     request?.ok === true &&
@@ -260,6 +262,14 @@ export function LabBuilder({
         <Alert variant="destructive" role="alert">
           {requestErrorMessage(submit.error)}
         </Alert>
+      )}
+
+      {mode === "B" && (
+        <p className="text-sm text-muted-foreground">
+          Will run: <span className="font-medium text-foreground">{formatSelection(method)}</span>
+          {" · "}
+          {variants} attack{variants === 1 ? "" : "s"}
+        </p>
       )}
 
       <div className="flex flex-wrap items-center gap-3">

@@ -22,9 +22,10 @@ import {
 import { Label } from "@/components/ui/label.tsx";
 import { NativeSelect } from "@/components/ui/native-select.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
-import { isExperimentFinished, useExperiment } from "@/hooks/use-experiment.ts";
+import { useExperiment } from "@/hooks/use-experiment.ts";
 import { ApiRequestError } from "@/lib/api.ts";
 import { formatDateTime } from "@/lib/format.ts";
+import { progressView } from "@/lib/lab-progress.ts";
 import {
   chartModels,
   galleryItems,
@@ -34,7 +35,7 @@ import {
   methodScores,
   variantRows,
 } from "@/lib/lab-results.ts";
-import { jobErrorMessage, requestErrorMessage } from "@/lib/operation-errors.ts";
+import { requestErrorMessage } from "@/lib/operation-errors.ts";
 import { formatParams } from "@/lib/operation-format.ts";
 import { cn } from "@/lib/utils.ts";
 
@@ -119,33 +120,27 @@ function Settings({ experiment }: { experiment: Experiment }) {
 }
 
 function Progress({ experiment, error }: { experiment: Experiment; error: unknown }) {
-  const progress = experiment.progress;
-
-  if (experiment.status === "failed") {
+  const view = progressView(experiment);
+  if (view.kind === "hidden") return null;
+  if (view.kind === "failed") {
     return (
       <Alert variant="destructive" role="alert">
-        {jobErrorMessage(experiment.error, experiment.failedLayer)}
+        {view.message}
       </Alert>
     );
   }
-  if (isExperimentFinished(experiment)) return null;
 
-  const pct = progress ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
     <div className="flex flex-col gap-2">
       <p className="flex items-center gap-2 text-sm" role="status">
         <Loader2 className="size-4 animate-spin" aria-hidden />
-        {experiment.status === "queued"
-          ? "Waiting for a worker"
-          : progress
-            ? `Attacking and decoding: ${progress.done} of ${progress.total} runs`
-            : "Starting"}
+        {view.label}
       </p>
       <progress
         className="h-2 w-full overflow-hidden rounded-full bg-muted accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-webkit-progress-value]:transition-[width]"
-        max={progress?.total ?? 100}
-        value={progress?.done ?? 0}
-        aria-label={`Experiment progress, ${pct} percent`}
+        max={view.max}
+        value={view.value}
+        aria-label={`Experiment progress, ${view.percent} percent`}
       />
       {error !== null && (
         <p className="text-xs text-muted-foreground">

@@ -43,6 +43,7 @@ export function AttackChart({ model, metric }: { model: ChartModel; metric: Metr
   const [ref, width] = useWidth<HTMLDivElement>();
   const titleId = useId();
   const [active, setActive] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
 
   const top = yMax(metric, model);
   const plotW = Math.max(0, width - MARGIN.left - MARGIN.right);
@@ -94,8 +95,14 @@ export function AttackChart({ model, metric }: { model: ChartModel; metric: Metr
             aria-describedby={`${titleId}-hint`}
             className="touch-pan-y rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             onKeyDown={onKeyDown}
-            onFocus={() => setActive((a) => a ?? 0)}
-            onBlur={() => setActive(null)}
+            onFocus={() => {
+              setFocused(true);
+              setActive((a) => a ?? 0);
+            }}
+            onBlur={() => {
+              setFocused(false);
+              setActive(null);
+            }}
             onPointerMove={(e) =>
               setActive(nearest(e.clientX, e.currentTarget.getBoundingClientRect()))
             }
@@ -252,7 +259,7 @@ export function AttackChart({ model, metric }: { model: ChartModel; metric: Metr
         table.
       </p>
       <p className="sr-only" aria-live="polite">
-        {column
+        {column && focused
           ? `${column.title}: ${model.series
               .map(
                 (s) =>
