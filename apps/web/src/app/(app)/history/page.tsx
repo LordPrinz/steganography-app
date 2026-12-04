@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import { PlaceholderPage } from "@/components/placeholder-page.tsx";
+import { Suspense } from "react";
+import { HistoryView } from "@/components/history/history-view.tsx";
+import { PageHeader } from "@/components/page-header.tsx";
 import { NAV_ITEMS } from "@/lib/nav.ts";
 
 export const metadata: Metadata = { title: "History" };
@@ -7,5 +9,13 @@ export const metadata: Metadata = { title: "History" };
 const item = NAV_ITEMS.find((i) => i.href === "/history");
 
 export default function HistoryPage() {
-  return <PlaceholderPage title="History" description={item?.description ?? ""} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title="History" description={item?.description} />
+      {/* The view keeps its filters in the URL. */}
+      <Suspense>
+        <HistoryView />
+      </Suspense>
+    </div>
+  );
 }

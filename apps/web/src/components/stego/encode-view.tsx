@@ -3,7 +3,6 @@
 import {
   type EncodeRequest,
   ImageDetail,
-  type ImageMeta,
   MAX_LAYERS,
   type MethodSelection,
   type Operation,
@@ -36,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea.tsx";
 import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { useCooldown } from "@/hooks/use-cooldown.ts";
 import { isFinished, useOperation } from "@/hooks/use-operation.ts";
+import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
 import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
@@ -59,6 +59,7 @@ export function EncodeView() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const operationId = searchParams.get("operation");
+  const imageId = searchParams.get("image");
 
   function showOperation(id: string | null) {
     router.replace(id ? `${pathname}?operation=${id}` : pathname, { scroll: false });
@@ -67,12 +68,18 @@ export function EncodeView() {
   return operationId ? (
     <EncodeResultView operationId={operationId} onReset={() => showOperation(null)} />
   ) : (
-    <EncodeForm onAccepted={showOperation} />
+    <EncodeForm key={imageId ?? ""} initialImageId={imageId} onAccepted={showOperation} />
   );
 }
 
-function EncodeForm({ onAccepted }: { onAccepted: (id: string) => void }) {
-  const [image, setImage] = useState<ImageMeta | null>(null);
+function EncodeForm({
+  initialImageId,
+  onAccepted,
+}: {
+  initialImageId: string | null;
+  onAccepted: (id: string) => void;
+}) {
+  const { image, setImage, loading, notFound } = usePickedImage(initialImageId);
   const [layers, setLayers] = useState<LayerDraft[]>(() => [newLayer("lsb")]);
   const cooldown = useCooldown();
 
@@ -126,14 +133,23 @@ function EncodeForm({ onAccepted }: { onAccepted: (id: string) => void }) {
           <CardDescription>The image the message is hidden in.</CardDescription>
         </CardHeader>
         <CardContent>
-          <ImagePicker
-            value={image}
-            onChange={(img) => {
-              submit.reset();
-              setImage(img);
-            }}
-            disabled={submit.isPending}
-          />
+          {loading ? (
+            <Skeleton className="h-28 w-full" />
+          ) : (
+            <>
+              {notFound && (
+                <Alert className="mb-4">The linked image was not found; choose another.</Alert>
+              )}
+              <ImagePicker
+                value={image}
+                onChange={(img) => {
+                  submit.reset();
+                  setImage(img);
+                }}
+                disabled={submit.isPending}
+              />
+            </>
+          )}
         </CardContent>
       </Card>
 

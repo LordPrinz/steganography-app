@@ -199,4 +199,28 @@ describe("api client", () => {
     const { client } = setup(() => new Response(null, { status: 204 }));
     expect(await client.post("/api/v1/auth/logout")).toBeUndefined();
   });
+
+  test("delete resolves on 204 and refreshes after a 401 like other requests", async () => {
+    const { client, calls } = setup((path, call) =>
+      path === REFRESH
+        ? new Response(null, { status: 204 })
+        : call === 1
+          ? unauthorized()
+          : new Response(null, { status: 204 }),
+    );
+    expect(await client.delete("/api/v1/images/x")).toBeUndefined();
+    expect(calls).toEqual(["/api/v1/images/x", REFRESH, "/api/v1/images/x"]);
+  });
+
+  test("delete surfaces the error code and details", async () => {
+    const { client } = setup(() =>
+      Response.json(
+        { error: { code: "operation_active", message: "Wait", details: { a: 1 } } },
+        { status: 409 },
+      ),
+    );
+    const error = await client.delete("/api/v1/operations/x").catch((e) => e);
+    expect(error).toBeInstanceOf(ApiRequestError);
+    expect(error).toMatchObject({ status: 409, code: "operation_active", details: { a: 1 } });
+  });
 });

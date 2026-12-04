@@ -57,6 +57,8 @@ export interface ApiClient {
     options?: RequestOptions,
   ): Promise<z.infer<S>>;
   post(path: string, body?: unknown, schema?: undefined, options?: RequestOptions): Promise<void>;
+  /** DELETEs a resource; the response body (204) is ignored. */
+  delete(path: string, options?: RequestOptions): Promise<void>;
 }
 
 const isRawBody = (body: unknown): body is FormData | Blob | ReadableStream | ArrayBuffer =>
@@ -65,7 +67,7 @@ const isRawBody = (body: unknown): body is FormData | Blob | ReadableStream | Ar
   body instanceof ReadableStream ||
   body instanceof ArrayBuffer;
 
-type Method = "GET" | "POST";
+type Method = "GET" | "POST" | "DELETE";
 
 export function createApiClient({
   fetch,
@@ -162,6 +164,9 @@ export function createApiClient({
       const res = await request("POST", path, body, options);
       return (schema ? schema.parse(await res.json()) : undefined) as never;
     },
+    async delete(path, options) {
+      await request("DELETE", path, undefined, options);
+    },
   };
 }
 
@@ -226,4 +231,8 @@ export function apiPost(
   options?: RequestOptions,
 ): Promise<unknown> {
   return client().post(path, body, schema as z.ZodType, options);
+}
+
+export function apiDelete(path: string, options?: RequestOptions): Promise<void> {
+  return client().delete(path, options);
 }

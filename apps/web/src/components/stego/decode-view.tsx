@@ -4,8 +4,6 @@ import {
   type DecodeOutcome,
   type DecodeRequest,
   type DecodeResult,
-  ImageDetail,
-  type ImageMeta,
   type MethodSelection,
   type Operation,
   OperationAccepted,
@@ -30,9 +28,9 @@ import {
   CardTitle,
 } from "@/components/ui/card.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
-import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { useCooldown } from "@/hooks/use-cooldown.ts";
 import { useOperation } from "@/hooks/use-operation.ts";
+import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
@@ -73,13 +71,7 @@ function DecodeForm({
   initialImageId: string | null;
   onAccepted: (id: string) => void;
 }) {
-  const [picked, setPicked] = useState<ImageMeta | null | undefined>(undefined);
-  // `?image=` preselects an image (e.g. "Decode this image" after an encode) until the user changes it.
-  const initial = useApiQuery(`/api/v1/images/${initialImageId}`, ImageDetail, {
-    enabled: initialImageId !== null && picked === undefined,
-    retry: false,
-  });
-  const image = picked === undefined ? (initial.data ?? null) : picked;
+  const { image, setImage, loading, notFound } = usePickedImage(initialImageId);
 
   const [mode, setMode] = useState<Mode>("auto");
   const modeName = useId();
@@ -134,18 +126,18 @@ function DecodeForm({
           <CardDescription>The image that may hold a message.</CardDescription>
         </CardHeader>
         <CardContent>
-          {initialImageId !== null && picked === undefined && initial.isPending ? (
+          {loading ? (
             <Skeleton className="h-28 w-full" />
           ) : (
             <>
-              {initial.isError && picked === undefined && (
+              {notFound && (
                 <Alert className="mb-4">The linked image was not found; choose another.</Alert>
               )}
               <ImagePicker
                 value={image}
                 onChange={(img) => {
                   submit.reset();
-                  setPicked(img);
+                  setImage(img);
                 }}
                 disabled={submit.isPending}
               />
