@@ -1,21 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ApiError, AuthResponse, IssuedKey, KeyStatus } from "@stego/contracts";
-import {
-  createImageRepository,
-  createRefreshTokenRepository,
-  createUserKeyRepository,
-  createUserRepository,
-} from "@stego/db";
+import { ApiError, IssuedKey, KeyStatus } from "@stego/contracts";
 import { createTestDatabase } from "@stego/db/testing";
 import { createServer, type ServerDeps } from "../../app.ts";
 import { createRateLimiter } from "../../lib/rate-limit.ts";
-import { TEST_ORIGIN, testServerDeps } from "../../testing/server-deps.ts";
+import { Client, keyBackends } from "../../testing/key-client.ts";
+import { testServerDeps } from "../../testing/server-deps.ts";
 import { KEY_RATE_LIMITS } from "./routes.ts";
 import { createKeyService } from "./service.ts";
 
 // Runs against the in-memory repositories, and again against Postgres when TEST_DATABASE_URL is set.
 const testDb = createTestDatabase();
-const sql = testDb?.sql;
+const backends = keyBackends(testDb);
 
 beforeAll(async () => {
   await testDb?.setup();
@@ -24,67 +19,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDb?.teardown();
 });
-
-const backends: [string, () => Promise<Partial<ServerDeps>>][] = [["memory", async () => ({})]];
-if (sql) {
-  backends.push([
-    "postgres",
-    async () => {
-      await sql`TRUNCATE users CASCADE`;
-      return {
-        users: createUserRepository(sql),
-        refreshTokens: createRefreshTokenRepository(sql),
-        images: createImageRepository(sql),
-        userKeys: createUserKeyRepository(sql),
-      };
-    },
-  ]);
-}
-
-const PASSWORD = "correct horse battery";
-
-/** A browser stand-in for one user: keeps cookies, sends the app's Origin. */
-class Client {
-  readonly cookies = new Map<string, string>();
-  userId = "";
-
-  constructor(
-    readonly baseUrl: URL,
-    readonly email: string,
-  ) {}
-
-  async request(method: string, path: string, init: RequestInit = {}) {
-    const res = await fetch(new URL(`/api/v1${path}`, this.baseUrl), {
-      ...init,
-      method,
-      headers: {
-        origin: TEST_ORIGIN,
-        cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "),
-        ...init.headers,
-      },
-    });
-    for (const header of res.headers.getSetCookie()) {
-      const cookie = new Bun.Cookie(header);
-      if (cookie.isExpired() || cookie.value === "") this.cookies.delete(cookie.name);
-      else this.cookies.set(cookie.name, cookie.value);
-    }
-    return res;
-  }
-
-  async signIn() {
-    const body = JSON.stringify({ email: this.email, password: PASSWORD });
-    const headers = { "content-type": "application/json" };
-    await this.request("POST", "/auth/register", { body, headers });
-    const login = await this.request("POST", "/auth/login", { body, headers });
-    this.userId = AuthResponse.parse(await login.json()).user.id;
-  }
-
-  async issue() {
-    const res = await this.request("POST", "/keys");
-    expect(res.status).toBe(201);
-    return IssuedKey.parse(await res.json());
-  }
-}
 
 describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
   let server: ReturnType<typeof createServer>;
