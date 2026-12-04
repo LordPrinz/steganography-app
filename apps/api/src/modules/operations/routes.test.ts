@@ -391,6 +391,45 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       expect(await errorCode(revoked)).toBe("key_revoked");
     });
 
+    test("a refused key queues nothing and leaves nothing in Redis", async () => {
+      const writes: string[] = [];
+      const base = createMemoryStore();
+      const kv: typeof base = {
+        ...base,
+        set: (key, value, ttl) => {
+          writes.push(key);
+          return base.set(key, value, ttl);
+        },
+      };
+      const { ann, client, image } = await start({ kv });
+      const bob = await client("bob@example.com");
+      const bobKey = ((await (await bob.postJson("/keys", {})).json()) as { key: string }).key;
+      const annKey = ((await (await ann.postJson("/keys", {})).json()) as { key: string }).key;
+      expect((await ann.request("DELETE", "/keys/active")).status).toBe(204);
+      const writesBefore = writes.length;
+
+      const decode = (key: string) =>
+        ann.postJson("/operations/decode", { imageId: image.id, method: "auto", key });
+      const refusals: [string, number, string][] = [
+        [annKey, 403, "key_revoked"],
+        [`sk_${Buffer.alloc(32, 7).toString("base64url")}`, 400, "key_invalid"],
+        [bobKey, 400, "key_invalid"],
+        ["sk_short", 400, "invalid_request"],
+      ];
+      for (const [key, status, code] of refusals) {
+        const res = await decode(key);
+        expect(res.status).toBe(status);
+        expect(await errorCode(res)).toBe(code);
+      }
+
+      const listed = (await (await ann.request("GET", "/operations")).json()) as {
+        operations: unknown[];
+      };
+      expect(listed.operations).toEqual([]);
+      expect(writes.length).toBe(writesBefore);
+      expect(writes.filter((key) => key.startsWith("op:"))).toEqual([]);
+    });
+
     test("accepts one method or auto", async () => {
       const { ann, image } = await start();
       for (const [method, expected] of [
