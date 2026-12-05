@@ -23,5 +23,10 @@ compose=(docker compose --env-file .env -f compose.prod.yml)
 
 echo "Rolling back to ${IMAGE_PREFIX}-*:${tag}"
 "${compose[@]}" pull
-"${compose[@]}" up -d --remove-orphans --wait --wait-timeout 240
+if ! "${compose[@]}" up -d --remove-orphans --wait --wait-timeout 240; then
+  echo "Rollback did not become healthy:" >&2
+  "${compose[@]}" ps >&2
+  "${compose[@]}" logs --tail 50 >&2
+  exit 1
+fi
 "${compose[@]}" ps

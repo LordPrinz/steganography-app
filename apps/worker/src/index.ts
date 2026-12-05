@@ -17,7 +17,7 @@ import { RedisClient } from "bun";
 import { cleanupExpiredVariants } from "./cleanup.ts";
 import { loadEnv } from "./env.ts";
 import type { JobHandlers } from "./handlers.ts";
-import { startHeartbeat } from "./heartbeat.ts";
+import { createHeartbeat } from "./heartbeat.ts";
 import { createDecodeHandler } from "./operations/decode.ts";
 import { createEncodeHandler } from "./operations/encode.ts";
 import { createExperimentHandler } from "./operations/experiment.ts";
@@ -52,6 +52,7 @@ const worker = createWorker({
   ready: () => kv.ping(),
   pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
   jobTimeoutMs: env.WORKER_JOB_TIMEOUT_MS,
+  beat: createHeartbeat({ path: env.WORKER_HEARTBEAT_FILE }),
 });
 
 // Attacked images of the lab expire after a day; a run that fails is retried on the next tick.
@@ -62,11 +63,6 @@ const variantCleanup = Bun.cron("*/15 * * * *", async () => {
   } catch (error) {
     console.error("Expired variant cleanup failed", error);
   }
-});
-
-const stopHeartbeat = startHeartbeat({
-  path: env.WORKER_HEARTBEAT_FILE,
-  intervalMs: env.WORKER_HEARTBEAT_INTERVAL_MS,
 });
 
 const stopListening = createRedisWakeSource(subscriber).listen(() => worker.wake());
@@ -81,7 +77,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 
 console.info("Worker started");
 await worker.run();
-stopHeartbeat();
 await stopListening();
 await sql.close();
 subscriber.close();

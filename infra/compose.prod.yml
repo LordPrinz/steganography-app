@@ -27,7 +27,7 @@ services:
       - no-new-privileges:true
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m
     pids_limit: 128
     mem_limit: 256m
 
@@ -46,7 +46,7 @@ services:
     mem_limit: 1g
     pids_limit: 512
     tmpfs:
-      - /tmp
+      - /tmp:size=64m
 
   worker:
     <<: *image
@@ -61,7 +61,7 @@ services:
     pids_limit: 512
     # /tmp holds the heartbeat file the image healthcheck reads.
     tmpfs:
-      - /tmp
+      - /tmp:size=64m
 
   web:
     <<: *image
@@ -76,12 +76,11 @@ services:
     mem_limit: 512m
     # Next writes its response cache next to the server files; /tmp is for the runtime's scratch files.
     tmpfs:
-      - /tmp
-      - /app/apps/web/.next/cache
+      - /tmp:size=64m
+      - /app/apps/web/.next/cache:size=64m
 
   caddy:
-    # caddy:2.10.2-alpine
-    image: caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     restart: unless-stopped
     cap_drop: [ALL]
     # Binding 80 and 443 as a non-root-capable process; nothing else is needed.
@@ -93,8 +92,8 @@ services:
     mem_limit: 256m
     # /config is rewritten at start; certificates and ACME state live in the caddy-data volume.
     tmpfs:
-      - /tmp
-      - /config
+      - /tmp:size=64m
+      - /config:size=16m
     depends_on:
       web:
         condition: service_healthy

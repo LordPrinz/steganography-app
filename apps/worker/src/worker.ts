@@ -14,6 +14,8 @@ export interface WorkerOptions {
   jobTimeoutMs?: number;
   /** How often a running job's lease is renewed; keep it well below the queue's leaseMs. */
   heartbeatMs?: number;
+  /** Called once per poll iteration and every `heartbeatMs` while a job runs; a liveness signal for the healthcheck. */
+  beat?: () => void;
   log?: Pick<Console, "error">;
 }
 
@@ -54,6 +56,7 @@ export function createWorker({
   pollIntervalMs = 1_000,
   jobTimeoutMs = 10 * 60_000,
   heartbeatMs = 30_000,
+  beat,
   log = console,
 }: WorkerOptions): Worker {
   for (const [name, value] of Object.entries({ pollIntervalMs, jobTimeoutMs, heartbeatMs })) {
@@ -103,6 +106,7 @@ export function createWorker({
     const abort = new AbortController();
     let renewing = false;
     const heartbeat = setInterval(async () => {
+      beat?.();
       // Skip a beat while the previous renewal is still in flight, so a slow database gets one query at a time.
       if (renewing) return;
       renewing = true;
@@ -175,6 +179,7 @@ export function createWorker({
   async function poll(): Promise<void> {
     while (running) {
       woken = false;
+      beat?.();
       try {
         const job = (await ready?.()) === false ? null : await queue.claim();
         if (job) {

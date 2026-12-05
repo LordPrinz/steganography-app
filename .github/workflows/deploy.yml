@@ -169,6 +169,6 @@ jobs:
           ssh "${SSH_OPTS[@]}" "$TARGET" bash -s <<EOF
           set -euo pipefail
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          IMAGE_PREFIX='$prefix' /opt/stego/rollback.sh '$ROLLBACK_TAG'
+          IMAGE_PREFIX='$prefix' bash /opt/stego/rollback.sh '$ROLLBACK_TAG'
           docker image prune -f
           EOF

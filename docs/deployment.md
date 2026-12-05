@@ -49,7 +49,9 @@ Repository variable:
 
 Better: store the `DEPLOY_*` secrets in the `production` environment (Settings, Environments) instead of as
 repository secrets, restrict that environment to the `main` branch and add a required reviewer. Then only an
-approved run on `main` can read the key. The workflow also refuses to build or deploy from any other ref.
+approved run on `main` can read the key. The workflow also refuses to build or deploy from any other ref. Set the
+environment's deployment branches to `main` only; without that restriction a run from another ref could reach the
+secrets if the workflow guard were ever edited.
 
 The deploy user is root-equivalent on the VM (it runs Docker). To limit what a leaked key can do, pin it in
 `authorized_keys` to a forced command that only runs the release steps, with the `restrict` option.
@@ -81,21 +83,38 @@ The script pulls first and stops when the tag does not exist, so a typo changes 
 so the older code has to work with the schema as it is now. Migrations are forward-only; when a release changed
 the schema in a way the previous code cannot read, ship a fix forward instead.
 
+Rollback is manual on purpose (decision recorded for PR #107): a failed deploy fails the run and leaves the VM
+in whatever state `up --wait` reached, and a person picks the release to return to. An automatic rollback would
+have to guess whether the failure was the code, the migration or the environment, and the old code may not run
+against a migrated schema. Things to know when you do it:
+
+- A rollback run waits in the same `deploy` concurrency group as deploys. A push to `main` that arrives while it is
+  queued can supersede it, so check in Actions that the run you started actually executed.
+- A rollback applies the current `compose.prod.yml` (uploaded from `main`) with the old images. A release that
+  changed the Compose file together with the code is not restored as a whole.
+- After a rollback, `main` still contains the bad commit and the next push deploys it again. Revert it on `main`
+  (or fix forward) before merging anything else.
+
 ## Container hardening
 
 `compose.prod.yml` starts every container with all capabilities dropped (Caddy gets back `NET_BIND_SERVICE` only),
 `no-new-privileges`, a read-only root filesystem, a process limit and a memory limit. Writable paths are tmpfs:
-`/tmp` everywhere, `/config` for Caddy and Next's cache directory `apps/web/.next/cache` for the web container.
+`/tmp` everywhere, `/config` for Caddy and Next's cache directory `apps/web/.next/cache` for the web container, each
+capped in size (`size=64m`; 16m for `/config`) and mounted `noexec,nosuid,nodev` (Docker's tmpfs default).
 Caddy's certificates live in the `caddy-data` volume. When a service needs another writable path, add a tmpfs or
 volume for that path instead of dropping `read_only`.
 
-The worker has no port, so its image checks a heartbeat file instead: the worker rewrites
-`/tmp/worker-heartbeat` every 10 seconds from its event loop, and the healthcheck fails when the file is older than
-two minutes. A worker that hangs without exiting turns `unhealthy` (`docker compose ps`); Compose does not restart
-for that by itself, so look at it with `docker compose logs worker` and restart it by hand.
+The worker has no port, so its image checks a heartbeat file instead. The worker's poll loop rewrites
+`/tmp/worker-heartbeat` once per iteration (every second while idle) and every 30 seconds while a job runs, and the
+healthcheck fails when the file is older than five minutes. That detects a poll loop that has stopped progressing,
+for example one stuck on a hung call. A long synchronous native call blocks the loop and every timer, so one that
+outlasts the window also looks stale; five minutes is far above the seconds a step of the largest accepted image
+(4096x4096) takes. A worker that turns `unhealthy` (`docker compose ps`) is not restarted by Compose; look at it
+with `docker compose logs worker` and restart it by hand. A failed heartbeat write is logged and does not stop the
+worker.
 
 Pinned inputs: GitHub Actions are referenced by full commit SHA with the version in a trailing comment, and the base
-images in `infra/Dockerfile.*` and `compose.prod.yml` by `@sha256:` digest with the tag in a comment. Dependabot
+images in `infra/Dockerfile.*` and `compose.prod.yml` by tag and `@sha256:` digest together (`image:tag@sha256:...`). Dependabot
 (`.github/dependabot.yml`) updates actions, Dockerfiles and the Compose file and rewrites SHA and digest together.
 To pin a new reference yourself, use `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (dereference an annotated tag
 with `git/tags/<sha>`) or `docker buildx imagetools inspect <image>:<tag>`.
@@ -105,7 +124,8 @@ with `git/tags/<sha>`) or `docker buildx imagetools inspect <image>:<tag>`.
 Compose gives the web container a fixed address, `WEB_IPV4` (default `172.28.0.10`) inside `WEB_SUBNET` (default
 `172.28.0.0/24`), and passes the same `WEB_IPV4` to the API as `TRUSTED_PROXIES`, so the trusted peer cannot drift
 from the real one. Set both in `/opt/stego/.env` when the default range overlaps a VPC or VPN range, and keep
-the address inside the subnet. Do not set `TRUSTED_PROXIES` there; the Compose value wins anyway.
+the address inside the subnet. Changing `WEB_SUBNET` makes Compose recreate the network, which briefly
+takes the stack offline. Do not set `TRUSTED_PROXIES` there; the Compose value wins anyway.
 
 Rate limits and the login throttle key on the client IP that Caddy puts in `X-Client-IP` from the connection's
 remote address. Docker's userland proxy (`docker-proxy`) can hide it: IPv6 connections that are forwarded through

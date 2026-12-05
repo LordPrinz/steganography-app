@@ -589,4 +589,32 @@ describe("worker", () => {
     expect(calls).toBe(4);
     expect(queue.complete).toHaveBeenCalledTimes(1);
   });
+
+  test("beats on every poll iteration, and while a job runs", async () => {
+    const queue = fakeQueue([fakeJob("a")]);
+    const beat = mock(() => {});
+    let beatsAtJob = 0;
+    const worker = createWorker({
+      handoff,
+      queue,
+      log: silent,
+      pollIntervalMs: 2,
+      heartbeatMs: 2,
+      beat,
+      handlers: {
+        encode: async () => {
+          const before = beat.mock.calls.length;
+          for (let i = 0; i < 200 && beat.mock.calls.length < before + 2; i++) await Bun.sleep(2);
+          beatsAtJob = beat.mock.calls.length - before;
+          return undefined;
+        },
+      },
+    });
+    const done = worker.run();
+    for (let i = 0; i < 200 && beat.mock.calls.length < 6; i++) await Bun.sleep(2);
+    worker.stop();
+    await done;
+    expect(beatsAtJob).toBeGreaterThanOrEqual(2);
+    expect(beat.mock.calls.length).toBeGreaterThanOrEqual(6);
+  });
 });
