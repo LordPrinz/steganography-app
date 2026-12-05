@@ -38,7 +38,7 @@ Caddy's certificates.
   web. The worker has no HTTP port and no probe; `restart: unless-stopped` covers a crash.
 - **Front door.** Caddy is the only published service, obtains certificates itself and sets `X-Client-IP` (the
   requirement in DESIGN.md). The network has a fixed subnet and web a fixed address, so `TRUSTED_PROXIES` names
-  exactly the one peer the API trusts. Caddy sends HSTS and a CSP on every response, which settles #98.
+  exactly the one peer the API trusts. Caddy sends HSTS and the other security headers on every response; pages get a Content-Security-Policy from Next with a per-request nonce (`apps/web/src/proxy.ts`), and `/api` and `/storage` get a static `default-src 'none'; frame-ancestors 'none'; sandbox` from Caddy, which settles #98.
 - **Pipeline.** `.github/workflows/deploy.yml` builds and pushes the four images to GHCR on every push to `main`, then
   copies the stack files over SSH and runs `docker compose up -d --wait`. A `gate` job skips the whole workflow until
   the `DEPLOY_*` secrets and the `STORAGE_URL` variable exist. CI builds the same images on every pull request
@@ -52,8 +52,12 @@ Caddy's certificates.
 
 - Moving to Fly.io or Railway later means rewriting `compose.prod.yml` and the deploy job. The images, the
   migration step and the Caddy headers carry over.
-- The CSP allows `'unsafe-inline'` for scripts and styles because Next inlines its bootstrap code. Moving to nonces
-  needs a Next middleware and would let us drop it.
+- The CSP lives in the web app, not in Caddy, because a nonce has to be generated per request and stamped on the HTML
+  Next renders. The cost is that every page is rendered per request (no static pages, no CDN caching of HTML) and
+  that the nonce policy only covers what Next serves; Caddy gives the proxied `/api` and `/storage` responses their own
+  static policy, on those paths only, so no page gets two. Scripts and styles need the nonce, with no
+  `'unsafe-inline'`; inline `style="..."` attributes in server-rendered HTML are blocked too. Pages in the browser must not eval, which is why zod's JIT is off
+  there.
 - HSTS is sent without `includeSubDomains` and `preload`; add them once every subdomain is known to serve HTTPS.
 - Deploys are in place with a short gap while containers restart. Zero-downtime releases would need a second
   replica of api and web behind Caddy.

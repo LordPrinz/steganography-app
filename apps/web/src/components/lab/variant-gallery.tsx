@@ -22,6 +22,7 @@ import {
   type GalleryItem,
   variantImage,
 } from "@/lib/lab-results.ts";
+import { sameOriginImageUrl } from "@/lib/storage-url.ts";
 import { cn } from "@/lib/utils.ts";
 
 type Availability = "ready" | "expired" | "not-stored";
@@ -107,7 +108,7 @@ export function VariantGallery({
                   {state === "ready" && image ? (
                     // biome-ignore lint/performance/noImgElement: presigned storage URL, Next's optimizer is off
                     <img
-                      src={image.url}
+                      src={sameOriginImageUrl(image.url)}
                       alt=""
                       loading="lazy"
                       decoding="async"
@@ -205,7 +206,7 @@ function Preview({
             // biome-ignore lint/performance/noImgElement: presigned storage URL, Next's optimizer is off
             <img
               key={image.id}
-              src={image.url}
+              src={sameOriginImageUrl(image.url)}
               alt={`Result of ${item.attack}`}
               width={image.width}
               height={image.height}

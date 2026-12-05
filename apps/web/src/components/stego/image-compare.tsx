@@ -9,6 +9,7 @@ import { NativeSelect } from "@/components/ui/native-select.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { type ImagePixels, useImagePixels } from "@/hooks/use-image-pixels.ts";
 import { type DiffStats, differenceMap } from "@/lib/image-diff.ts";
+import { sameOriginImageUrl } from "@/lib/storage-url.ts";
 
 const GAINS = [1, 8, 32, 128] as const;
 
@@ -32,8 +33,10 @@ export function ImageCompare({
     <div className="flex flex-col gap-6">
       <DownloadButton image={after} pixels={afterPx} fileName={fileName} />
       <CompareSlider
-        beforeSrc={beforePx?.status === "ready" ? beforePx.objectUrl : before.url}
-        afterSrc={afterPx?.status === "ready" ? afterPx.objectUrl : after.url}
+        beforeSrc={
+          beforePx?.status === "ready" ? beforePx.objectUrl : sameOriginImageUrl(before.url)
+        }
+        afterSrc={afterPx?.status === "ready" ? afterPx.objectUrl : sameOriginImageUrl(after.url)}
         width={after.width}
         height={after.height}
       />
@@ -224,7 +227,7 @@ function DownloadButton({
     };
   }, [blob, image.sha256]);
 
-  const href = pixels?.status === "ready" ? pixels.objectUrl : image.url;
+  const href = pixels?.status === "ready" ? pixels.objectUrl : sameOriginImageUrl(image.url);
 
   return (
     <div className="flex flex-wrap items-center gap-3">

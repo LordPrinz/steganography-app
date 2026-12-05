@@ -12,6 +12,7 @@ import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { apiPost } from "@/lib/api.ts";
 import { formatBytes } from "@/lib/format.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
+import { sameOriginImageUrl } from "@/lib/storage-url.ts";
 import { cn } from "@/lib/utils.ts";
 
 const RECENT_PATH = "/api/v1/images?limit=12";
@@ -200,7 +201,7 @@ function SelectedImage({
         {detail.data ? (
           // biome-ignore lint/performance/noImgElement: presigned PNG shown as stored, never optimised.
           <img
-            src={detail.data.url}
+            src={sameOriginImageUrl(detail.data.url)}
             alt="Selected"
             className="size-full object-contain [image-rendering:pixelated]"
           />

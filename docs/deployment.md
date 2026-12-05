@@ -65,6 +65,21 @@ To roll back, run the previous commit's tag by hand on the VM:
 `IMAGE_PREFIX=ghcr.io/<owner>/<repo> IMAGE_TAG=<sha> docker compose --env-file .env -f compose.prod.yml up -d --wait`.
 Migrations are not undone.
 
+## Security headers
+
+Caddy sets HSTS, nosniff, no framing and a referrer policy on every response. Pages get their Content-Security-Policy
+from the web container with a per-request nonce (`apps/web/src/proxy.ts`), so Caddy must pass it through unchanged and
+must not add a second policy to a page. Only `/api/*` and `/storage/*`, which are JSON and images, get a static
+`default-src 'none'; frame-ancestors 'none'; sandbox` from Caddy (`@nonpage` in `infra/Caddyfile.prod`). After a deploy, check both:
+
+```bash
+curl -sI https://<site>/sign-in | grep -i content-security-policy   # one policy, 'nonce-...', no 'unsafe-inline'
+curl -sI https://<site>/api/v1/health | grep -i content-security-policy   # default-src 'none'; ...; sandbox
+curl -sI https://<site>/storage/ | grep -i content-security-policy        # the same static policy
+```
+
+Pages are rendered per request, so they are not cached.
+
 ## Checking images locally
 
 ```bash
