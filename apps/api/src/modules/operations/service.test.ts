@@ -9,12 +9,8 @@ import type {
 } from "@stego/db";
 import { createMemoryUserKeyRepository } from "@stego/db/testing";
 import { createMethod } from "@stego/engine";
-import {
-  createMemoryStore,
-  createMessageHandoff,
-  createProgressStore,
-  type KeyValueStore,
-} from "@stego/kv";
+import { createMemoryStore, createProgressStore, type KeyValueStore } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import type { ImageService } from "../images/service.ts";
 import { createKeyService } from "../keys/service.ts";
 import {
@@ -97,7 +93,7 @@ function setup({
       findOwned: async (userId, id) => (userId === USER && id === IMAGE_ID ? source : null),
     },
     imageUrls,
-    handoff: createMessageHandoff(kv),
+    handoff: createTestMessageHandoff(kv),
     keys,
     wake: { notify: async () => void events.push("notify") },
     kv,
@@ -112,7 +108,7 @@ function setup({
     kv,
     created,
     lookups: () => lookups,
-    handoff: createMessageHandoff(kv),
+    handoff: createTestMessageHandoff(kv),
   };
 }
 
@@ -376,7 +372,7 @@ describe("experiment", () => {
       operations: {} as OperationRepository,
       images: { findOwned: async () => big },
       imageUrls: { get: async () => null },
-      handoff: createMessageHandoff(createMemoryStore()),
+      handoff: createTestMessageHandoff(createMemoryStore()),
       keys: allowKeys,
       wake: { notify: async () => {} },
       kv: createMemoryStore(),
@@ -410,7 +406,7 @@ describe("experiment", () => {
       } as unknown as OperationRepository,
       images: { findOwned: async () => image },
       imageUrls: { get: async () => null },
-      handoff: createMessageHandoff(createMemoryStore()),
+      handoff: createTestMessageHandoff(createMemoryStore()),
       keys: allowKeys,
       wake: { notify: async () => {} },
       kv: createMemoryStore(),

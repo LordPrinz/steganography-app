@@ -8,7 +8,7 @@ import {
 } from "@stego/db";
 import { createTestDatabase, type MemoryOperationRepository } from "@stego/db/testing";
 import { encodePng } from "@stego/image-io";
-import { createMessageHandoff } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import { createServer, type ServerDeps } from "../../app.ts";
 import { Client } from "../../testing/client.ts";
 import { testServerDeps } from "../../testing/server-deps.ts";
@@ -270,7 +270,7 @@ describe.each(backends)("operations history API (%s)", (name, backend) => {
       const { deps, ann, encode, decode } = await start();
       await encode(ann, at(1));
       const decoded = await decode(ann, "auto", at(2));
-      await createMessageHandoff(deps.kv).putRevealed(decoded, { lsb: SECRET });
+      await createTestMessageHandoff(deps.kv).putRevealed(decoded, { lsb: SECRET });
       const res = await ann.request("GET", "/operations");
       expect(res.headers.get("cache-control")).toBe("no-store");
       const text = await res.text();

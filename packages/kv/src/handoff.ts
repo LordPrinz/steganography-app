@@ -1,4 +1,5 @@
 import { MAX_MESSAGE_BYTES } from "@stego/engine";
+import type { HandoffCipher } from "./cipher.ts";
 import type { KeyValueStore } from "./store.ts";
 
 /** How long a message to hide waits for the worker. */
@@ -14,7 +15,9 @@ export type RevealedMessages = Readonly<Record<string, string>>;
 
 /**
  * The hidden messages cross between API and worker through Redis only, never through Postgres or the
- * logs (ADR 3). One entry holds all the messages of an operation (one per layer, in request order) as
+ * logs (ADR 3), and sit in Redis sealed with AES-256-GCM (ADR 3, #97): the stored value is
+ * base64url(iv || ciphertext || tag) and its AAD is the Redis key name, which carries the operation id and
+ * what the value is, so it cannot be replayed under another operation or another field. One entry holds all the messages of an operation (one per layer, in request order) as
  * a JSON array. Keys are built from the operation id alone, so no user input reaches a key name.
  */
 export interface MessageHandoff {
@@ -82,10 +85,16 @@ function parse<T>(raw: string | null, valid: (value: unknown) => value is T): T 
 
 const KEY_BYTES = 32;
 
-export function createMessageHandoff(kv: KeyValueStore): MessageHandoff {
+export function createMessageHandoff(kv: KeyValueStore, cipher: HandoffCipher): MessageHandoff {
   const messageKey = (id: string) => `op:${id}:message`;
   const userKey = (id: string) => `op:${id}:key`;
   const revealedKey = (id: string) => `op:${id}:revealed`;
+  const put = async (key: string, plaintext: string, ttlMs: number) =>
+    kv.set(key, await cipher.seal(plaintext, key), ttlMs);
+  const get = async (key: string) => {
+    const stored = await kv.get(key);
+    return stored === null ? null : cipher.open(stored, key);
+  };
 
   return {
     async putMessages(operationId, messages, ttlMs = MESSAGE_TTL_MS) {
@@ -93,17 +102,17 @@ export function createMessageHandoff(kv: KeyValueStore): MessageHandoff {
         throw new RangeError(`Expected 1 to ${MAX_HANDOFF_MESSAGES} messages`);
       }
       for (const message of messages) assertSize(message);
-      await kv.set(messageKey(operationId), JSON.stringify(messages), ttlMs);
+      await put(messageKey(operationId), JSON.stringify(messages), ttlMs);
     },
     async getMessages(operationId) {
-      return parse(await kv.get(messageKey(operationId)), isMessages);
+      return parse(await get(messageKey(operationId)), isMessages);
     },
     async putKey(operationId, key, ttlMs = MESSAGE_TTL_MS) {
       if (key.length !== KEY_BYTES) throw new RangeError(`A key is ${KEY_BYTES} bytes`);
-      await kv.set(userKey(operationId), Buffer.from(key).toString("base64url"), ttlMs);
+      await put(userKey(operationId), Buffer.from(key).toString("base64url"), ttlMs);
     },
     async getKey(operationId) {
-      const raw = await kv.get(userKey(operationId));
+      const raw = await get(userKey(operationId));
       if (raw === null) return null;
       const key = Buffer.from(raw, "base64url");
       return key.length === KEY_BYTES && key.toString("base64url") === raw
@@ -115,10 +124,10 @@ export function createMessageHandoff(kv: KeyValueStore): MessageHandoff {
     },
     async putRevealed(operationId, revealed, ttlMs = REVEALED_TTL_MS) {
       for (const message of Object.values(revealed)) assertSize(message);
-      await kv.set(revealedKey(operationId), JSON.stringify(revealed), ttlMs);
+      await put(revealedKey(operationId), JSON.stringify(revealed), ttlMs);
     },
     async getRevealed(operationId) {
-      return parse(await kv.get(revealedKey(operationId)), isStringRecord);
+      return parse(await get(revealedKey(operationId)), isStringRecord);
     },
     deleteRevealed: (operationId) => kv.del(revealedKey(operationId)),
   };

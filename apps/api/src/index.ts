@@ -7,7 +7,12 @@ import {
   createUserRepository,
   pingDb,
 } from "@stego/db";
-import { createRedisStore, createRedisWakePublisher, keepConnected } from "@stego/kv";
+import {
+  createHandoffCipher,
+  createRedisStore,
+  createRedisWakePublisher,
+  keepConnected,
+} from "@stego/kv";
 import { createS3ObjectStore } from "@stego/storage";
 import { RedisClient } from "bun";
 import { createServer } from "./app.ts";
@@ -36,6 +41,7 @@ const server = createServer({
   refreshTokens: createRefreshTokenRepository(db),
   userKeys: createUserKeyRepository(db),
   jwtSecret: env.JWT_SECRET,
+  handoffCipher: createHandoffCipher(env.HANDOFF_ENCRYPTION_KEY),
   appOrigin: env.APP_ORIGIN,
   trustedProxies: env.TRUSTED_PROXIES,
 });

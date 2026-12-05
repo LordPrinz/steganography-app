@@ -18,11 +18,11 @@ import { encodePng } from "@stego/image-io";
 import {
   createMemoryStore,
   createMemoryWake,
-  createMessageHandoff,
   createProgressStore,
   createRedisStore,
   type KeyValueStore,
 } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import { createMemoryObjectStore } from "@stego/storage";
 import { RedisClient, type SQL } from "bun";
 import { createServer } from "../../../api/src/app.ts";
@@ -156,7 +156,7 @@ describe.skipIf(!sql).each(kvBackends)(
             progress: createProgressStore(kv),
           }),
         },
-        handoff: createMessageHandoff(kv),
+        handoff: createTestMessageHandoff(kv),
         // The wake-up is what starts jobs here, not the poll.
         pollIntervalMs: 30_000,
         log: { error: (...args: unknown[]) => void logged.push(args) },
@@ -198,7 +198,7 @@ describe.skipIf(!sql).each(kvBackends)(
         upload,
         server,
         finished,
-        handoff: createMessageHandoff(kv),
+        handoff: createTestMessageHandoff(kv),
         encode: (layer: object, message = SECRET) =>
           run("/operations/encode", { imageId: upload.id, layers: [{ method: layer, message }] }),
         decode: (imageId: string, method: unknown) =>

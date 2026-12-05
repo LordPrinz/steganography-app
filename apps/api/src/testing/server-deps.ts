@@ -6,6 +6,7 @@ import {
   createMemoryUserRepository,
 } from "@stego/db/testing";
 import { createMemoryStore, createMemoryWake } from "@stego/kv";
+import { testHandoffCipher } from "@stego/kv/testing";
 import { createMemoryObjectStore } from "@stego/storage";
 import type { ServerDeps } from "../app.ts";
 
@@ -26,6 +27,7 @@ export function testServerDeps(overrides: Partial<ServerDeps> = {}): ServerDeps 
     refreshTokens: createMemoryRefreshTokenRepository(),
     userKeys: createMemoryUserKeyRepository(),
     jwtSecret: TEST_JWT_SECRET,
+    handoffCipher: testHandoffCipher(),
     appOrigin: TEST_ORIGIN,
     trustedProxies: new Set(),
     ...overrides,

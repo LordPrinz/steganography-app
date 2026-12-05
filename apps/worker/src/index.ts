@@ -5,6 +5,7 @@ import {
   createOperationRepository,
 } from "@stego/db";
 import {
+  createHandoffCipher,
   createMessageHandoff,
   createProgressStore,
   createRedisStore,
@@ -46,7 +47,7 @@ const handlers: JobHandlers = {
 const worker = createWorker({
   queue: createJobQueue(sql),
   handlers,
-  handoff: createMessageHandoff(kv),
+  handoff: createMessageHandoff(kv, createHandoffCipher(env.HANDOFF_ENCRYPTION_KEY)),
   ready: () => kv.ping(),
   pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
   jobTimeoutMs: env.WORKER_JOB_TIMEOUT_MS,

@@ -9,7 +9,8 @@ import {
 import { createTestDatabase } from "@stego/db/testing";
 import { MAX_MESSAGE_BYTES } from "@stego/engine";
 import { encodePng } from "@stego/image-io";
-import { createMemoryStore, createMessageHandoff } from "@stego/kv";
+import { createMemoryStore } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import { createServer, type ServerDeps } from "../../app.ts";
 import { createRateLimiter } from "../../lib/rate-limit.ts";
 import { Client } from "../../testing/client.ts";
@@ -79,7 +80,7 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
     };
     const ann = await client("ann@example.com");
     const image = await ann.uploadMeta(await testPng());
-    const handoff = createMessageHandoff(deps.kv);
+    const handoff = createTestMessageHandoff(deps.kv);
     const encode = (c: Client, body: Record<string, unknown> = {}) =>
       c.postJson("/operations/encode", {
         imageId: image.id,

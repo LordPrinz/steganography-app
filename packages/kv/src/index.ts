@@ -1,4 +1,10 @@
 export {
+  createHandoffCipher,
+  HANDOFF_KEY_MESSAGE,
+  type HandoffCipher,
+  isHandoffKey,
+} from "./cipher.ts";
+export {
   createMessageHandoff,
   MAX_HANDOFF_MESSAGES,
   MESSAGE_TTL_MS,

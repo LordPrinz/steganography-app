@@ -15,7 +15,8 @@ import {
 } from "@stego/db";
 import { createTestDatabase } from "@stego/db/testing";
 import { encodePng } from "@stego/image-io";
-import { createMessageHandoff, createProgressStore } from "@stego/kv";
+import { createProgressStore } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import { newImageKey } from "@stego/storage";
 import { createServer, type ServerDeps } from "../../app.ts";
 import { createRateLimiter } from "../../lib/rate-limit.ts";
@@ -91,7 +92,7 @@ describe.each(backends)("experiments API (%s)", (_name, backend) => {
       ann,
       image,
       experiment,
-      handoff: createMessageHandoff(deps.kv),
+      handoff: createTestMessageHandoff(deps.kv),
     };
   }
 
@@ -370,7 +371,7 @@ describe.each(backends)("experiments API (%s)", (_name, backend) => {
       const res = await experiment(ann);
       expect(res.status).toBe(429);
       expect(await errorCode(res)).toBe("too_many_operations");
-      const handoff = createMessageHandoff(deps.kv);
+      const handoff = createTestMessageHandoff(deps.kv);
       for (const id of accepted) expect(await handoff.getMessages(id)).toEqual([SECRET]);
     });
 

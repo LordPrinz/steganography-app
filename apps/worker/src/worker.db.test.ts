@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createJobQueue, type JobRow } from "@stego/db";
 import { createTestDatabase } from "@stego/db/testing";
-import { createMemoryStore, createMessageHandoff } from "@stego/kv";
+import { createMemoryStore } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import type { SQL } from "bun";
 import { createWorker } from "./worker.ts";
 
@@ -29,7 +30,7 @@ describe.skipIf(!sql)("worker against Postgres", () => {
 
     const worker = createWorker({
       queue,
-      handoff: createMessageHandoff(createMemoryStore()),
+      handoff: createTestMessageHandoff(createMemoryStore()),
       log: { error: () => {} },
       pollIntervalMs: 5,
       handlers: {
@@ -54,7 +55,7 @@ describe.skipIf(!sql)("worker against Postgres", () => {
     const db = sql as SQL;
     const secret = `secret-${crypto.randomUUID()}`;
     const kv = createMemoryStore();
-    const handoff = createMessageHandoff(kv);
+    const handoff = createTestMessageHandoff(kv);
     const queue = createJobQueue(db, { backoffBaseMs: 1 });
     const logged: unknown[][] = [];
     const log = { error: (...args: unknown[]) => void logged.push(args) };

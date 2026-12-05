@@ -91,6 +91,8 @@ key changes embedding, and how it travels to the worker.
   `op:{operationId}:message` (`packages/kv/src/handoff.ts`), with the same short TTL as the message. The
   worker or API deletes it when the job reaches a terminal state. It is never written to Postgres
   (`jobs` and `operations` rows, `params` included, hold only ids), logs or error messages.
+- The key is sealed with AES-256-GCM before it is written (ADR 3, #97), with the Redis key name as associated
+  data, so a Redis dump shows no key.
 - Redis holds a secret now, so it must be protected like the database: a password and TLS outside
   local development. ADR 3 notes that AOF persistence can keep values past their TTL; the key is
   therefore as exposed as the message is, and Redis persistence settings must be reviewed with that in
