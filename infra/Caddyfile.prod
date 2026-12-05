@@ -14,9 +14,14 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
-		# The Content-Security-Policy comes from Next (apps/web/src/proxy.ts): it needs a nonce per request.
+		# Pages get their Content-Security-Policy from Next (apps/web/src/proxy.ts): it needs a nonce per request.
 		-Server
 	}
+
+	# /api and /storage answers are JSON and images, never pages, and Next adds no policy to proxied rewrites.
+	# A static one here keeps them inert. It must stay off every other path, or pages would get two policies.
+	@nonpage path /api/* /storage/*
+	header @nonpage Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; sandbox"
 
 	reverse_proxy web:3000 {
 		header_up X-Client-IP {remote_host}

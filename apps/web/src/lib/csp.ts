@@ -22,5 +22,5 @@ export function buildCsp(nonce: string, { dev }: { dev: boolean }): string {
 }
 
 export function createNonce(): string {
-  return Buffer.from(crypto.randomUUID()).toString("base64");
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
 }

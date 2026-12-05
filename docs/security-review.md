@@ -56,8 +56,12 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   we add ourselves (next-themes) gets the nonce, every page renders per request, and zod's JIT (which probes
   `new Function`) is switched off in the browser, so production needs no `'unsafe-eval'`. `next dev` adds
   `'unsafe-eval'` and `'unsafe-inline'` for styles, because React's dev tooling and the dev overlay need them.
-  The CSP covers pages only: the proxied `/api` and `/storage` responses are JSON and PNG. The happy-path e2e
-  test checks the header, the nonce in the HTML and that the browser reports no violation. HSTS has no
+  The nonce policy covers pages only; Caddy gives the proxied `/api` and `/storage` responses a static
+  `default-src 'none'; frame-ancestors 'none'; sandbox` on those paths alone. Server-rendered inline `style={}`
+  attributes are blocked by `style-src` (a nonce does not cover attributes), so use classes; styles set from
+  client code through the CSSOM (`element.style.x = ...`) are fine. The happy-path e2e test checks the header on a
+  page and on the 404 page, the nonce in the HTML and that the browser reports no violation, also after opening the
+  menus. HSTS has no
   `includeSubDomains` or `preload` yet.
 - **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
   design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.

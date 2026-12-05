@@ -41,6 +41,12 @@ test("sign up, encode, download, decode, run the lab and find it all in the hist
     expect(await response?.text()).toContain(`nonce="${nonce}"`);
   });
 
+  await test.step("serve the policy on the 404 page too", async () => {
+    const response = await page.goto(`/no-such-page-${randomUUID()}`);
+    expect(response?.status()).toBe(404);
+    expect(response?.headers()["content-security-policy"] ?? "").toMatch(/script-src [^;]*'nonce-/);
+  });
+
   await test.step("sign up", async () => {
     await page.goto("/sign-up");
     await page.getByLabel("E-mail").fill(email);
@@ -118,6 +124,21 @@ test("sign up, encode, download, decode, run the lab and find it all in the hist
     await expect(decodes.filter({ has: page.getByText("Auto", { exact: true }) })).toHaveCount(1);
     await expect(ofType("Experiment")).toHaveCount(1);
     for (const row of await rows.all()) await expect(row).toContainText("Succeeded");
+  });
+
+  await test.step("open the menus, the theme toggle and the mobile sheet", async () => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Change theme" }).click();
+    await page.getByRole("menuitemradio", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
   });
 
   await test.step("the whole walk-through broke no CSP rule", async () => {
