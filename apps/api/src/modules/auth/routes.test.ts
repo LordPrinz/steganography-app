@@ -11,7 +11,7 @@ import { createMemoryStore } from "@stego/kv";
 import { createServer, type ServerDeps } from "../../app.ts";
 import { createRateLimiter } from "../../lib/rate-limit.ts";
 import { TEST_JWT_SECRET, TEST_ORIGIN, testServerDeps } from "../../testing/server-deps.ts";
-import { ACCESS_COOKIE, AUTH_RATE_LIMITS, loginDelayMs, REFRESH_COOKIE } from "./routes.ts";
+import { ACCESS_COOKIE, AUTH_RATE_LIMITS, REFRESH_COOKIE } from "./routes.ts";
 import { createAccessTokens } from "./tokens.ts";
 
 // The flows run against the in-memory repositories, and again against Postgres when
@@ -338,35 +338,28 @@ describe.each(backends)("auth API (%s)", (_name, backend) => {
       }
     });
 
-    test("many failures for one account slow its logins down instead of blocking them", async () => {
+    test("attempts beyond the account limit are refused, whatever the password and IP", async () => {
       const kv = createMemoryStore();
       const client = await start({ kv, trustedProxies: LOOPBACK });
       await client.register();
-      const account = createRateLimiter(kv, AUTH_RATE_LIMITS.loginAccountFailures);
-      // Failures spread over many IPs, more than the account limit.
-      const over = 3;
-      for (let i = 0; i < AUTH_RATE_LIMITS.loginAccountFailures.limit + over; i++) {
-        await account.hit(EMAIL);
-      }
+      const account = createRateLimiter(kv, AUTH_RATE_LIMITS.loginAccount);
+      for (let i = 0; i < AUTH_RATE_LIMITS.loginAccount.limit; i++) await account.hit(EMAIL);
 
-      const started = performance.now();
       const res = await login(client, "10.0.0.1", EMAIL, PASSWORD);
-      expect(res.status).toBe(200);
-      expect(performance.now() - started).toBeGreaterThanOrEqual(loginDelayMs(100 + over) - 10);
-
-      // A failed login counts against the account.
-      const before = (await account.peek(EMAIL)).count;
-      await login(client, "10.0.0.2");
-      expect((await account.peek(EMAIL)).count).toBe(before + 1);
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
     });
 
-    test("the delay grows per failure over the account limit and is capped", () => {
-      const { limit } = AUTH_RATE_LIMITS.loginAccountFailures;
-      expect(loginDelayMs(0)).toBe(0);
-      expect(loginDelayMs(limit)).toBe(0);
-      expect(loginDelayMs(limit + 1)).toBe(100);
-      expect(loginDelayMs(limit + 5)).toBe(500);
-      expect(loginDelayMs(limit * 10)).toBe(3_000);
+    test("a successful login clears the account count", async () => {
+      const kv = createMemoryStore();
+      const client = await start({ kv, trustedProxies: LOOPBACK });
+      await client.register();
+      const account = createRateLimiter(kv, AUTH_RATE_LIMITS.loginAccount);
+      await login(client, "10.0.0.1");
+      await login(client, "10.0.0.2");
+      expect((await account.peek(EMAIL)).count).toBe(2);
+      expect((await login(client, "10.0.0.3", EMAIL, PASSWORD)).status).toBe(200);
+      expect((await account.peek(EMAIL)).count).toBe(0);
     });
   });
 

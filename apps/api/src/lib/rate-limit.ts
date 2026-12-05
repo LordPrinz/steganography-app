@@ -26,6 +26,8 @@ export interface RateLimiter {
    * failures. Retry-After is then the full window, an upper bound: the store does not expose the TTL.
    */
   peek(id: string): Promise<RateLimitResult>;
+  /** Forgets the count for `id`, e.g. after a successful login. */
+  reset(id: string): Promise<void>;
 }
 
 // SHA-256 keeps keys a fixed size whatever the caller sends, and keeps e-mails and IPs out of Redis.
@@ -68,6 +70,7 @@ export function createRateLimiter(
         retryAfterMs: allowed ? 0 : windowMs,
       };
     },
+    reset: (id) => store.del(key(id)),
   };
 }
 

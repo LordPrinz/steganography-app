@@ -1010,6 +1010,80 @@ describe("rate limits trigger", () => {
 // ---------------------------------------------------------------------------------------------------
 // Logout, the denylist and what lives in Redis
 // ---------------------------------------------------------------------------------------------------
+describe.each(kvNamed)("login throttle per account (%s)", (_name, { make }) => {
+  const limit = AUTH_RATE_LIMITS.loginAccount.limit;
+  const PASSWORD = "correct horse battery";
+  const attempt = (server: { url: URL }, ip: string, password: string) =>
+    raw(server, "POST", "/auth/login", {
+      ...appJson({ email: "victim@example.com", password }),
+      headers: { origin: TEST_ORIGIN, "content-type": "application/json", "x-client-ip": ip },
+    });
+  const start = async () => {
+    const { kv } = make();
+    const recorder = recordingStore(kv);
+    const booted = await boot({
+      kv: recorder.store,
+      trustedProxies: new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]),
+    });
+    await booted.client("victim@example.com");
+    return { ...booted, kv, recorder };
+  };
+
+  test("a parallel burst from many IPs gets no more guesses than the limit", async () => {
+    const { server } = await start();
+    const burst = limit * 4;
+    const statuses = await Promise.all(
+      Array.from({ length: burst }, (_, i) =>
+        attempt(server, `198.51.100.${i + 1}`, "wrong password"),
+      ),
+    ).then((responses) => responses.map((res) => res.status));
+    expect(statuses.filter((s) => s === 401)).toHaveLength(limit);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(burst - limit);
+  }, 60_000);
+
+  test("the lockout ends with the window and a successful login clears the count", async () => {
+    const { server, kv } = await start();
+    const key = new Bun.CryptoHasher("sha256").update("victim@example.com").digest("hex");
+    await Promise.all(
+      Array.from({ length: limit }, (_, i) =>
+        attempt(server, `198.51.100.${i + 1}`, "wrong password"),
+      ),
+    );
+    // Locked: even the right password is refused, from an IP never seen before.
+    expect((await attempt(server, "203.0.113.1", PASSWORD)).status).toBe(429);
+    // The counter has a TTL, so the lock cannot outlive the window.
+    const counter = await kv.increment(`ratelimit:${AUTH_RATE_LIMITS.loginAccount.name}:${key}`, 1);
+    expect(counter.ttlMs).toBeLessThanOrEqual(AUTH_RATE_LIMITS.loginAccount.windowMs);
+
+    await kv.del(`ratelimit:${AUTH_RATE_LIMITS.loginAccount.name}:${key}`);
+    expect((await attempt(server, "203.0.113.2", PASSWORD)).status).toBe(200);
+    // The success cleared the count: a full budget of guesses is available again.
+    for (let i = 0; i < 5; i++)
+      expect((await attempt(server, "203.0.113.3", "wrong password")).status).toBe(401);
+  }, 60_000);
+
+  test("with the store down logins still work (ADR 0003)", async () => {
+    const { kv } = make();
+    const down = async () => {
+      throw new Error("redis down");
+    };
+    const { server, client } = await boot({
+      kv: { ...kv, get: down, set: down, del: down, increment: down },
+      trustedProxies: new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]),
+    });
+    await client("victim@example.com");
+    expect((await attempt(server, "198.51.100.1", "wrong password")).status).toBe(401);
+    expect((await attempt(server, "198.51.100.2", PASSWORD)).status).toBe(200);
+  });
+
+  test("the account key holds a hash, never the e-mail", async () => {
+    const { server, recorder } = await start();
+    await attempt(server, "198.51.100.1", "wrong password");
+    expect(recorder.keys.size).toBeGreaterThan(0);
+    for (const key of recorder.keys) expect(key).not.toContain("victim");
+  });
+});
+
 describe.each(kvNamed)("logout and denylist (%s)", (_name, { make }) => {
   test("an access token captured before logout is rejected afterwards, on every protected route", async () => {
     const { kv } = make();

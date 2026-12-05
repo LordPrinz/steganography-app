@@ -12,7 +12,7 @@ and on Redis with `TEST_REDIS_URL` (CI sets both). The per-module suites keep th
 | Upload abuse               | `upload abuse`: non-image types, polyglot tails, headers that lie about their size (PNG, JPEG, WebP) and a genuine over-cap PNG, each refused as `invalid_image` by the pixel cap, 10 MiB and body caps, bad multipart, hostile file names                                                                    |
 | Token tampering            | `token tampering`: edited payload or signature, `alg` none and others, wrong secret, raw secret as key, expiry, wrong claim types, refresh token misuse, cookie attributes, no internals in a 500                                                                                                             |
 | CSRF                       | `CSRF`: every state-changing route against eleven wrong or missing Origins, with proof that nothing changed                                                                                                                                                                                                   |
-| Rate limits trigger        | `rate limits trigger`: register, login (IP and per e-mail), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                                                                                                                                     |
+| Rate limits trigger        | `rate limits trigger`: register, login (IP, per e-mail and IP, and per account), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                                                                                                                |
 | Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                                                                                                                                   |
 | Reuse revokes access       | `refresh token reuse revokes access tokens`: every access token of the user (also from other sessions) is refused on every route after reuse, other users are not, the marker holds an id and a second with a TTL, and with the store down the refresh tokens are still revoked while access tokens fail open |
 | Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                                                                                                                                        |
@@ -48,7 +48,10 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   `includeSubDomains` or `preload` yet.
 - **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
   design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.
-- **Failed logins throttle the account, not only the IP.** The per-e-mail login limit lets anyone lock a known
-  user out of signing in for the length of the window by sending bad passwords. Accepted for now: it stops
-  guessing against one account from many IPs. A fix needs a different design (for example a proof of work or
-  a per-device delay) and is left for a later ticket.
+- **Failed logins throttle the account, not only the IP (#99).** Each login attempt takes a slot in a
+  per-account counter (30 per 15 minutes, keyed by a SHA-256 of the e-mail) with an atomic increment
+  before the password is checked, so a parallel burst from many IPs gets at most 30 guesses per window.
+  Past that the account is locked until the fixed window ends and even the right password gets a 429.
+  The trade-off: anyone who knows an e-mail can lock its owner out for up to 15 minutes. It is bounded
+  because refused attempts do not extend the window, and a successful login clears the count. Per-IP and
+  per-e-mail-and-IP limits still apply, and the counter fails open while Redis is down (ADR 0003).

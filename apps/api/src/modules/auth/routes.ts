@@ -19,28 +19,21 @@ const MINUTE = 60_000;
 /**
  * Fixed windows (ADR 0003). IPs are bucketed by `ipBucket` (IPv6 per /64). Login failures are counted
  * per e-mail and IP and only failures count, so another client's wrong guesses never get a user a 429.
- * Failures per account are counted too, but they slow logins down (`loginDelayMs`) instead of blocking.
+ *
+ * Attempts per account are different: each one takes a slot with an atomic INCR before the password is
+ * checked, so a parallel burst from many IPs cannot get more than `limit` guesses per window. Past the
+ * limit the account is locked for the rest of the window and even the right password gets a 429. That
+ * lets anyone who knows an e-mail block its owner for up to 15 minutes (docs/security-review.md); it is
+ * bounded because the window is fixed and refused attempts do not extend it, and a successful login
+ * clears the count.
  */
 export const AUTH_RATE_LIMITS = {
   loginIp: { name: "login-ip", limit: 20, windowMs: 15 * MINUTE },
   loginFailures: { name: "login-failures", limit: 10, windowMs: 15 * MINUTE },
-  loginAccountFailures: { name: "login-account-failures", limit: 100, windowMs: 60 * MINUTE },
+  loginAccount: { name: "login-account", limit: 30, windowMs: 15 * MINUTE },
   registerIp: { name: "register-ip", limit: 5, windowMs: 60 * MINUTE },
   refreshIp: { name: "refresh-ip", limit: 60, windowMs: 15 * MINUTE },
 } satisfies Record<string, RateLimitOptions>;
-
-const LOGIN_DELAY_STEP_MS = 100;
-const MAX_LOGIN_DELAY_MS = 3_000;
-
-/**
- * Delay before answering a login for an account with this many recent failures: none up to the
- * account limit, then 100 ms more per failure, capped at 3 s. It slows guessing spread over many IPs
- * without locking the owner out.
- */
-export function loginDelayMs(accountFailures: number): number {
-  const over = accountFailures - AUTH_RATE_LIMITS.loginAccountFailures.limit;
-  return over <= 0 ? 0 : Math.min(MAX_LOGIN_DELAY_MS, over * LOGIN_DELAY_STEP_MS);
-}
 
 export interface AuthRoutesDeps {
   auth: AuthService;
@@ -123,23 +116,19 @@ export function authRoutes({
         const { email, password } = await parseBody(req, LoginRequest);
         const failureKey = JSON.stringify([email, from]);
         await enforce(() => limiters.loginFailures.peek(failureKey));
-        // Applied whatever the password, so the delay does not hint at whether a guess was right.
-        const accountFailures = await limiters.loginAccountFailures
-          .peek(email)
-          .then((result) => result.count)
-          .catch(() => 0);
-        await Bun.sleep(loginDelayMs(accountFailures));
+        // Reserved before the password is checked, so concurrent requests cannot all slip under the limit.
+        await enforce(() => limiters.loginAccount.hit(email));
 
         const session = await auth.login(email, password);
         if (!session) {
-          await Promise.all([
-            limiters.loginFailures.hit(failureKey),
-            limiters.loginAccountFailures.hit(email),
-          ]).catch((error) => {
+          await limiters.loginFailures.hit(failureKey).catch((error) => {
             console.error("Rate limiter unavailable; login failure not counted", error);
           });
           throw new HttpError(401, "invalid_credentials", "Invalid e-mail or password");
         }
+        await limiters.loginAccount.reset(email).catch((error) => {
+          console.error("Rate limiter unavailable; account login count not cleared", error);
+        });
         return setSession(req, session);
       },
     },

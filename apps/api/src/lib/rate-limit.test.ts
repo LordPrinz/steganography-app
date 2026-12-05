@@ -76,6 +76,18 @@ describe("rate limiter", () => {
     });
   });
 
+  test("reset forgets the count", async () => {
+    const limiter = createRateLimiter(createMemoryStore(), {
+      name: "login",
+      limit: 1,
+      windowMs: 1_000,
+    });
+    await limiter.hit("a");
+    expect((await limiter.hit("a")).allowed).toBe(false);
+    await limiter.reset("a");
+    expect((await limiter.hit("a")).allowed).toBe(true);
+  });
+
   test("the window resets", async () => {
     const clock = fakeClock();
     const limiter = createRateLimiter(createMemoryStore(clock.now), {
