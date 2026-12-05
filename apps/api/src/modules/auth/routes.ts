@@ -2,6 +2,7 @@ import { type AuthResponse, type AuthUser, LoginRequest, RegisterRequest } from 
 import type { KeyValueStore } from "@stego/kv";
 import type { BunRequest, CookieInit, Server } from "bun";
 import { clientIp, ipBucket } from "../../lib/client-ip.ts";
+import { type DegradationLog, degradationLog } from "../../lib/degradation.ts";
 import { API_PREFIX, errorResponse, HttpError, json, parseBody } from "../../lib/http.ts";
 import {
   createRateLimiter,
@@ -47,6 +48,8 @@ export interface AuthRoutesDeps {
   secureCookies: boolean;
   /** Peers whose `X-Client-IP` header is believed (see `clientIp`). */
   trustedProxies: ReadonlySet<string>;
+  /** Where fail-open events are reported (default: the process-wide log). */
+  degraded?: DegradationLog;
 }
 
 /** The guard every protected endpoint calls: the current user, or a 401. */
@@ -68,6 +71,7 @@ export function authRoutes({
   refreshTtlMs,
   secureCookies,
   trustedProxies,
+  degraded = degradationLog,
 }: AuthRoutesDeps) {
   const limiters = Object.fromEntries(
     Object.entries(AUTH_RATE_LIMITS).map(([key, options]) => [key, createRateLimiter(kv, options)]),
@@ -127,20 +131,23 @@ export function authRoutes({
         // Redis is down the account counter is down too (ADR 0003).
         const known = await kv.get(knownKey(email, from)).then(
           (value) => value !== null,
-          () => false,
+          () => {
+            degraded.report("rate-limit");
+            return false;
+          },
         );
         // Reserved before the password is checked, so concurrent requests cannot all slip under the limit.
         if (!known) await enforce(() => limiters.loginAccount.hit(email));
 
         const session = await auth.login(email, password);
         if (!session) {
-          await limiters.loginFailures.hit(failureKey).catch((error) => {
-            console.error("Rate limiter unavailable; login failure not counted", error);
+          await limiters.loginFailures.hit(failureKey).catch(() => {
+            degraded.report("rate-limit");
           });
           throw new HttpError(401, "invalid_credentials", "Invalid e-mail or password");
         }
-        await kv.set(knownKey(email, from), "1", KNOWN_CLIENT_TTL_MS).catch((error) => {
-          console.error("Store unavailable; known client not remembered", error);
+        await kv.set(knownKey(email, from), "1", KNOWN_CLIENT_TTL_MS).catch(() => {
+          degraded.report("rate-limit");
         });
         return setSession(req, session);
       },

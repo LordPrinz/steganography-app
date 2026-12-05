@@ -1,6 +1,7 @@
 import type { AuthUser } from "@stego/contracts";
 import type { RefreshTokenRepository, UserRepository, UserRow } from "@stego/db";
 import type { KeyValueStore } from "@stego/kv";
+import { type DegradationLog, degradationLog } from "../../lib/degradation.ts";
 import { type AccessTokens, hashRefreshToken, newRefreshToken } from "./tokens.ts";
 
 export interface Session {
@@ -40,6 +41,7 @@ export interface AuthServiceDeps {
   /** How long a "revoked before" marker must live: as long as any access token issued before it. */
   accessTtlMs: number;
   now?: () => number;
+  degraded?: DegradationLog;
 }
 
 const denylistKey = (jti: string) => `auth:denylist:${jti}`;
@@ -58,6 +60,7 @@ export function createAuthService({
   refreshTtlMs,
   accessTtlMs,
   now = Date.now,
+  degraded = degradationLog,
 }: AuthServiceDeps): AuthService {
   // Verified against when the e-mail is unknown, so a miss costs the same argon2 work as a hit.
   let dummyHash: Promise<string> | undefined;
@@ -108,12 +111,9 @@ export function createAuthService({
             String(Math.floor(now() / 1000)),
             accessTtlMs,
           );
-        } catch (error) {
+        } catch {
           // ADR 0003: without Redis, access tokens already issued stay valid until they expire.
-          console.error(
-            "Access token revocation unavailable; tokens stay valid until expiry",
-            error,
-          );
+          degraded.report("revoked-before");
         }
       }
       if (result.status !== "rotated") return { status: "invalid" };
@@ -129,27 +129,30 @@ export function createAuthService({
       if (ttlMs <= 0) return;
       try {
         await kv.set(denylistKey(claims.jti), "1", Math.ceil(ttlMs));
-      } catch (error) {
+      } catch {
         // ADR 0003: without Redis the access token stays valid until it expires (minutes).
-        console.error("Access token denylist unavailable; token stays valid until expiry", error);
+        degraded.report("denylist");
       }
     },
 
     async authenticate(accessToken) {
       const claims = accessTokens.verify(accessToken);
       if (!claims) return null;
-      try {
-        const [denied, marker] = await Promise.all([
-          kv.get(denylistKey(claims.jti)),
-          kv.get(revokedBeforeKey(claims.sub)),
-        ]);
-        if (denied) return null;
-        // Issued in the same second as the revocation counts as before it: the safe side of the tie.
-        const revokedBefore = Number(marker);
-        if (revokedBefore && claims.iat <= revokedBefore) return null;
-      } catch (error) {
-        console.error("Access token denylist unavailable; skipping the check", error);
-      }
+      // Fail open (ADR 0003); each lookup reports its own kind. Both run at once.
+      const [denied, marker] = await Promise.all([
+        kv.get(denylistKey(claims.jti)).catch(() => {
+          degraded.report("denylist");
+          return null;
+        }),
+        kv.get(revokedBeforeKey(claims.sub)).catch(() => {
+          degraded.report("revoked-before");
+          return null;
+        }),
+      ]);
+      if (denied) return null;
+      // Issued in the same second as the revocation counts as before it: the safe side of the tie.
+      const revokedBefore = Number(marker);
+      if (revokedBefore && claims.iat <= revokedBefore) return null;
       const user = await users.findById(claims.sub);
       return user ? toAuthUser(user) : null;
     },

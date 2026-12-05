@@ -9,6 +9,7 @@ import { createMemoryRefreshTokenRepository, createTestDatabase } from "@stego/d
 import type { KeyValueStore } from "@stego/kv";
 import { createMemoryStore } from "@stego/kv";
 import { createServer, type ServerDeps } from "../../app.ts";
+import { createDegradationLog } from "../../lib/degradation.ts";
 import { createRateLimiter } from "../../lib/rate-limit.ts";
 import { TEST_JWT_SECRET, TEST_ORIGIN, testServerDeps } from "../../testing/server-deps.ts";
 import { ACCESS_COOKIE, AUTH_RATE_LIMITS, REFRESH_COOKIE } from "./routes.ts";
@@ -454,6 +455,23 @@ describe.each(backends)("auth API (%s)", (_name, backend) => {
     expect(client.cookies.size).toBe(0);
     // Reads are not affected.
     expect((await client.request("GET", "/auth/me", undefined, { origin: "" })).status).toBe(401);
+  });
+
+  test("a failing known-client lookup is reported as a rate-limit degradation, without user data", async () => {
+    const memory = createMemoryStore();
+    const kv: KeyValueStore = {
+      ...memory,
+      get: (key) =>
+        key.startsWith("login-known:") ? Promise.reject(new Error("Redis down")) : memory.get(key),
+    };
+    const lines: string[] = [];
+    const degraded = createDegradationLog({ warn: (line) => lines.push(line) });
+    const client = await start({ kv, degraded });
+    expect((await client.register()).status).toBe(202);
+    expect((await client.login()).status).toBe(200);
+
+    expect(lines.map((l) => JSON.parse(l).kind)).toEqual(["rate-limit"]);
+    expect(lines.join("")).not.toContain(EMAIL);
   });
 
   test("with Redis down, login works and logout falls back to token expiry (ADR 0003)", async () => {

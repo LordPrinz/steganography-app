@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryStore } from "@stego/kv";
-import { createRateLimiter } from "./rate-limit.ts";
+import { createDegradationLog } from "./degradation.ts";
+import { createRateLimiter, enforce } from "./rate-limit.ts";
 
 function fakeClock(start = 0) {
   let t = start;
@@ -126,5 +127,23 @@ describe("rate limiter keys", () => {
     expect(keys[0]).toMatch(/^ratelimit:login:[0-9a-f]{64}$/);
     expect(keys[0]).not.toContain("alice");
     expect(keys[1]?.length).toBe(keys[0]?.length);
+  });
+});
+
+describe("enforce while the store is down", () => {
+  test("lets the request through and logs one throttled warning", async () => {
+    let t = 0;
+    const lines: string[] = [];
+    const degraded = createDegradationLog({ now: () => t, warn: (line) => lines.push(line) });
+    const check = async () => {
+      throw new Error("redis down");
+    };
+    await enforce(check, degraded);
+    await enforce(check, degraded);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] as string).kind).toBe("rate-limit");
+    t += 60_000;
+    await enforce(check, degraded);
+    expect(lines).toHaveLength(2);
   });
 });

@@ -14,6 +14,7 @@ import {
 import type { ObjectStore } from "@stego/storage";
 import { type ConcurrencyLimit, createConcurrencyLimit } from "./lib/concurrency-limit.ts";
 import { requireOrigin } from "./lib/csrf.ts";
+import type { DegradationLog } from "./lib/degradation.ts";
 import { API_PREFIX, errorResponse, HttpError, mount } from "./lib/http.ts";
 import { authRoutes, createRequireUser } from "./modules/auth/routes.ts";
 import { createAuthService } from "./modules/auth/service.ts";
@@ -54,6 +55,8 @@ export interface ServerDeps {
   decodeLimit?: ConcurrencyLimit;
   /** Per-user image caps (default: the contract constants). */
   imageLimits?: ImageLimits;
+  /** Where the auth module reports failing open without Redis (default: the process-wide log). */
+  degraded?: DegradationLog;
 }
 
 export function createServer({
@@ -72,6 +75,7 @@ export function createServer({
   trustedProxies,
   decodeLimit = createConcurrencyLimit(DECODE_SLOTS),
   imageLimits,
+  degraded,
 }: ServerDeps) {
   const auth = createAuthService({
     users,
@@ -80,6 +84,7 @@ export function createServer({
     accessTokens: createAccessTokens({ secret: jwtSecret, ttlSeconds: ACCESS_TTL_SECONDS }),
     refreshTtlMs: REFRESH_TTL_MS,
     accessTtlMs: ACCESS_TTL_SECONDS * 1000,
+    degraded,
   });
 
   const requireUser = createRequireUser(auth);
@@ -120,6 +125,7 @@ export function createServer({
             refreshTtlMs: REFRESH_TTL_MS,
             secureCookies: appOrigin.startsWith("https:"),
             trustedProxies,
+            degraded,
           }),
         ),
         ...mount(API_PREFIX, keyRoutes({ keys: keyService, kv, requireUser })),
