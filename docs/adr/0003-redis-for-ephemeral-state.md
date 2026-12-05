@@ -35,6 +35,13 @@ keeps. Bun 1.4 ships a Redis client (`RedisClient` / `Bun.redis`), so Redis adds
   are skipped rather than blocking every login, since argon2 still makes each guess expensive. The
   denylist is skipped too, so a logged-out access token stays valid until it expires (15 minutes at most).
   The refresh token is revoked in Postgres either way, so the session cannot be extended.
+- Refresh token reuse (#96) writes `auth:revoked-before:{userId}`, the epoch second, with a TTL of one access
+  token lifetime. `authenticate` refuses that user's tokens issued at or before it. It fails open like the
+  denylist: while Redis is down the marker is neither written nor read, so tokens issued before the reuse
+  stay valid until they expire (15 minutes at most) while every refresh token is revoked in Postgres.
+  Replaying any old stolen refresh token re-triggers the revocation. That is accepted: the attacker already
+  holds a credential, and the refresh route is rate limited. The marker write is not atomic with the Postgres
+  revocation, so a Redis failure between the two leaves the same fail-open window.
 
 ## Update: the hidden message in transit (#50)
 

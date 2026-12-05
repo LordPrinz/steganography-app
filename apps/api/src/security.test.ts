@@ -11,6 +11,7 @@ import {
 } from "@stego/db";
 import {
   createMemoryOperationRepository,
+  createMemoryRefreshTokenRepository,
   createTestDatabase,
   type MemoryOperationRepository,
 } from "@stego/db/testing";
@@ -1062,11 +1063,123 @@ describe.each(kvNamed)("logout and denylist (%s)", (_name, { make }) => {
   });
 });
 
+describe.each(kvNamed)("refresh token reuse revokes access tokens (%s)", (_name, { make }) => {
+  const bootWithoutGrace = (kv: KeyValueStore) =>
+    boot({ kv, refreshTokens: createMemoryRefreshTokenRepository({ reuseGraceMs: 0 }) });
+  const replay = (server: { url: URL }, token: string, path = "/auth/me") =>
+    raw(server, "GET", path, { headers: { cookie: `${ACCESS_COOKIE}=${token}` } });
+  const refreshWith = (server: { url: URL }, token: string) =>
+    raw(server, "POST", "/auth/refresh", {
+      headers: { origin: TEST_ORIGIN, cookie: `${REFRESH_COOKIE}=${token}` },
+    });
+
+  /** Signs in, rotates once and replays the first refresh token, the way a thief would. */
+  async function reuse(server: { url: URL }, ann: Client) {
+    const stolen = ann.cookies.get(REFRESH_COOKIE) as string;
+    expect((await ann.request("POST", "/auth/refresh")).status).toBe(200);
+    expect((await refreshWith(server, stolen)).status).toBe(401);
+  }
+
+  test("every access token of the user stops working, on every protected route; other users are untouched", async () => {
+    const { kv } = make();
+    const { server, client } = await bootWithoutGrace(kv);
+    const ann = await client("ann@example.com");
+    const second = new Client(server.url, "ann@example.com");
+    await second.signIn();
+    const bob = await client("bob@example.com");
+    const annTokens = [ann, second].map((c) => c.cookies.get(ACCESS_COOKIE) as string);
+    for (const token of annTokens) expect((await replay(server, token)).status).toBe(200);
+
+    await reuse(server, ann);
+    // The token issued by the rotation just before the reuse is cut off too.
+    annTokens.push(ann.cookies.get(ACCESS_COOKIE) as string);
+
+    for (const token of annTokens) {
+      for (const path of ["/auth/me", "/images", "/operations", "/keys/active"]) {
+        expect([path, (await replay(server, token, path)).status]).toEqual([path, 401]);
+      }
+    }
+    expect((await bob.request("GET", "/auth/me")).status).toBe(200);
+  });
+
+  test("signing in again after the revocation gives a working session", async () => {
+    const { kv } = make();
+    const { server, client } = await bootWithoutGrace(kv);
+    const ann = await client("ann@example.com");
+    await reuse(server, ann);
+    // Tokens carry whole seconds: one issued in the second of the revocation counts as revoked.
+    await Bun.sleep(1_100);
+    const again = new Client(server.url, "ann@example.com");
+    await again.signIn();
+    expect((await again.request("GET", "/auth/me")).status).toBe(200);
+  });
+
+  test("a superseded refresh token (two tabs) does not revoke anything", async () => {
+    const { kv } = make();
+    const { server, client } = await boot({ kv });
+    const ann = await client("ann@example.com");
+    const access = ann.cookies.get(ACCESS_COOKIE) as string;
+    const old = ann.cookies.get(REFRESH_COOKIE) as string;
+    expect((await ann.request("POST", "/auth/refresh")).status).toBe(200);
+    expect((await refreshWith(server, old)).status).toBe(401);
+    expect((await replay(server, access)).status).toBe(200);
+  });
+
+  test("the marker holds a user id and an epoch second, and expires with the longest access token", async () => {
+    const { kv, prefix } = make();
+    const recorder = recordingStore(kv);
+    const { server, client } = await bootWithoutGrace(recorder.store);
+    const ann = await client("ann@example.com");
+    const userId = AuthResponse.parse(await (await ann.request("GET", "/auth/me")).json()).user.id;
+    await reuse(server, ann);
+    const entry = recorder.writes.find(({ key }) => key.startsWith("auth:revoked-before:"));
+    expect(entry).toEqual({
+      key: `auth:revoked-before:${userId}`,
+      value: expect.stringMatching(/^\d{10}$/),
+      ttlMs: 15 * 60_000,
+    });
+    if (redis && prefix) {
+      const ttl = Number(await redis.send("PTTL", [`${prefix}auth:revoked-before:${userId}`]));
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(15 * 60_000);
+    }
+  });
+
+  test("with the store down the refresh token is still revoked and access tokens fail open (ADR 0003)", async () => {
+    const { kv } = make();
+    let down = false;
+    const fail = async () => {
+      throw new Error("redis down");
+    };
+    const flaky: KeyValueStore = {
+      get: (key) => (down ? fail() : kv.get(key)),
+      set: (key, value, ttlMs) => (down ? fail() : kv.set(key, value, ttlMs)),
+      del: (key) => kv.del(key),
+      increment: (key, ttlMs) => (down ? fail() : kv.increment(key, ttlMs)),
+      ping: () => kv.ping(),
+    };
+    const { server, client } = await bootWithoutGrace(flaky);
+    const ann = await client("ann@example.com");
+    const access = ann.cookies.get(ACCESS_COOKIE) as string;
+    const stolen = ann.cookies.get(REFRESH_COOKIE) as string;
+    expect((await ann.request("POST", "/auth/refresh")).status).toBe(200);
+    const rotated = ann.cookies.get(REFRESH_COOKIE) as string;
+
+    down = true;
+    expect((await refreshWith(server, stolen)).status).toBe(401);
+    // The session cannot be extended: Postgres revoked the family without Redis.
+    expect((await refreshWith(server, rotated)).status).toBe(401);
+    // No marker could be written, so the already issued token lives on until it expires.
+    expect((await replay(server, access)).status).toBe(200);
+  });
+});
+
 describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make }) => {
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   const allowed = [
     /^ratelimit:[a-z0-9-]+:[0-9a-f]{64}$/,
     new RegExp(`^auth:denylist:${UUID}$`),
+    new RegExp(`^auth:revoked-before:${UUID}$`),
     new RegExp(`^op:${UUID}:(message|key|revealed|view|progress)$`),
   ];
 

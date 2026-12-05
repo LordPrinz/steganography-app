@@ -23,7 +23,7 @@ export interface AuthService {
   register(email: string, password: string): Promise<void>;
   /** Null for an unknown e-mail or a wrong password alike. */
   login(email: string, password: string): Promise<Session | null>;
-  /** Rotates the refresh token. Anything but a live token is refused; reuse also revokes the family. */
+  /** Rotates the refresh token. Anything but a live token is refused; reuse also revokes every session and access token. */
   refresh(refreshToken: string): Promise<RefreshResult>;
   /** Revokes whichever of the two tokens is given. */
   logout(tokens: { accessToken?: string; refreshToken?: string }): Promise<void>;
@@ -37,10 +37,14 @@ export interface AuthServiceDeps {
   kv: Pick<KeyValueStore, "get" | "set">;
   accessTokens: AccessTokens;
   refreshTtlMs: number;
+  /** How long a "revoked before" marker must live: as long as any access token issued before it. */
+  accessTtlMs: number;
   now?: () => number;
 }
 
 const denylistKey = (jti: string) => `auth:denylist:${jti}`;
+/** Holds the epoch second before which (inclusive) a user's access tokens are refused. */
+const revokedBeforeKey = (userId: string) => `auth:revoked-before:${userId}`;
 
 export function toAuthUser(user: UserRow): AuthUser {
   return { id: user.id, email: user.email, createdAt: user.created_at.toISOString() };
@@ -52,6 +56,7 @@ export function createAuthService({
   kv,
   accessTokens,
   refreshTtlMs,
+  accessTtlMs,
   now = Date.now,
 }: AuthServiceDeps): AuthService {
   // Verified against when the e-mail is unknown, so a miss costs the same argon2 work as a hit.
@@ -97,6 +102,19 @@ export function createAuthService({
       if (result.status === "superseded") return { status: "superseded" };
       if (result.status === "reused") {
         console.warn(`Refresh token reuse for user ${result.userId}; all sessions revoked`);
+        try {
+          await kv.set(
+            revokedBeforeKey(result.userId),
+            String(Math.floor(now() / 1000)),
+            accessTtlMs,
+          );
+        } catch (error) {
+          // ADR 0003: without Redis, access tokens already issued stay valid until they expire.
+          console.error(
+            "Access token revocation unavailable; tokens stay valid until expiry",
+            error,
+          );
+        }
       }
       if (result.status !== "rotated") return { status: "invalid" };
       const user = await users.findById(result.userId);
@@ -121,7 +139,14 @@ export function createAuthService({
       const claims = accessTokens.verify(accessToken);
       if (!claims) return null;
       try {
-        if (await kv.get(denylistKey(claims.jti))) return null;
+        const [denied, marker] = await Promise.all([
+          kv.get(denylistKey(claims.jti)),
+          kv.get(revokedBeforeKey(claims.sub)),
+        ]);
+        if (denied) return null;
+        // Issued in the same second as the revocation counts as before it: the safe side of the tie.
+        const revokedBefore = Number(marker);
+        if (revokedBefore && claims.iat <= revokedBefore) return null;
       } catch (error) {
         console.error("Access token denylist unavailable; skipping the check", error);
       }

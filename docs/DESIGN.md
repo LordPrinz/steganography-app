@@ -169,7 +169,8 @@ each kernel with a naive TS oracle, and an ASan/UBSan harness checks memory safe
   `SameSite=Lax` cookies. Same-origin API via Next rewrites, so no CORS.
   - Access token: HS256 JWT, 15 minutes, cookie path `/api/v1`. The MAC key is derived from `JWT_SECRET`
     with HKDF and used through Bun's HMAC (no JWT library). Logout puts its `jti` on a Redis denylist
-    until it expires.
+    until it expires. Refresh token reuse writes a per-user revoked-before marker (epoch second) to Redis, and
+    every access token issued at or before it is refused.
   - Refresh token: 256 random bits, 7 days, cookie path `/api/v1/auth`, stored as SHA-256. Every refresh
     rotates it. A rotated token presented within 10 s of the rotation (two tabs refreshing at once) gets
     a 401 and nothing else happens. Later than that it counts as leaked, and all of the user's sessions
