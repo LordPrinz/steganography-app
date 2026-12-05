@@ -21,10 +21,13 @@ describe("authErrorMessage", () => {
 
   test("429 shows the Retry-After wait", () => {
     expect(authErrorMessage(new ApiRequestError(429, "rate_limited", "", 90), "sign-in")).toBe(
-      "Too many attempts. Try again in 2 minutes.",
+      "Too many attempts. Try again in 2 minutes. Devices that are already signed in keep working.",
     );
     expect(authErrorMessage(new ApiRequestError(429, "rate_limited", ""), "sign-in")).toContain(
       "few minutes",
+    );
+    expect(authErrorMessage(new ApiRequestError(429, "rate_limited", ""), "sign-in")).toContain(
+      "already signed in keep working",
     );
   });
 

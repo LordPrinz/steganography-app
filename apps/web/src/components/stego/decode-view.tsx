@@ -29,7 +29,7 @@ import {
   CardTitle,
 } from "@/components/ui/card.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
-import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
 import { useKeyDraft } from "@/hooks/use-key-draft.ts";
 import { useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
@@ -226,7 +226,7 @@ function DecodeForm({
         <Button type="submit" disabled={!canSubmit}>
           {submit.isPending && <Loader2 className="animate-spin" />}
           {cooldown.secondsLeft > 0
-            ? `Try again in ${cooldown.secondsLeft}s`
+            ? `Try again in ${formatCountdown(cooldown.secondsLeft)}`
             : submit.isPending
               ? "Submitting…"
               : "Reveal message"}

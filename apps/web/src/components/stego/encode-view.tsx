@@ -34,7 +34,7 @@ import { Label } from "@/components/ui/label.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { useApiQuery } from "@/hooks/use-api-query.ts";
-import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
 import { useKeyDraft } from "@/hooks/use-key-draft.ts";
 import { isFinished, useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
@@ -233,7 +233,7 @@ function EncodeForm({
         <Button type="submit" disabled={!canSubmit}>
           {submit.isPending && <Loader2 className="animate-spin" />}
           {cooldown.secondsLeft > 0
-            ? `Try again in ${cooldown.secondsLeft}s`
+            ? `Try again in ${formatCountdown(cooldown.secondsLeft)}`
             : submit.isPending
               ? "Submitting…"
               : "Hide message"}

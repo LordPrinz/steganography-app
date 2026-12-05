@@ -27,7 +27,7 @@ import {
 import { Label } from "@/components/ui/label.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
-import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
 import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
@@ -282,7 +282,7 @@ export function LabBuilder({
         <Button type="submit" disabled={!canSubmit}>
           {submit.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />}
           {cooldown.secondsLeft > 0
-            ? `Try again in ${cooldown.secondsLeft}s`
+            ? `Try again in ${formatCountdown(cooldown.secondsLeft)}`
             : submit.isPending
               ? "Submitting…"
               : "Run experiment"}
