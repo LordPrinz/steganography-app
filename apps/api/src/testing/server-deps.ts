@@ -16,6 +16,7 @@ export const TEST_JWT_SECRET = "test-secret-that-is-at-least-32-chars";
 export function testServerDeps(overrides: Partial<ServerDeps> = {}): ServerDeps {
   return {
     port: 0,
+    db: { ping: async () => true },
     kv: createMemoryStore(),
     wake: createMemoryWake(),
     storage: createMemoryObjectStore(),

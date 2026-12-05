@@ -34,6 +34,8 @@ const DECODE_SLOTS = 2;
 
 export interface ServerDeps {
   port: number;
+  /** Readiness probe for Postgres. */
+  db: { ping(): Promise<boolean> };
   kv: KeyValueStore;
   /** Wakes the worker after a job was enqueued. */
   wake: WakePublisher;
@@ -56,6 +58,7 @@ export interface ServerDeps {
 
 export function createServer({
   port,
+  db,
   kv,
   wake,
   storage,
@@ -106,7 +109,7 @@ export function createServer({
     maxRequestBodySize: MAX_REQUEST_BYTES,
     routes: requireOrigin(
       {
-        ...mount(API_PREFIX, healthRoutes({ kv, storage })),
+        ...mount(API_PREFIX, healthRoutes({ db, kv, storage })),
         ...mount(
           API_PREFIX,
           authRoutes({

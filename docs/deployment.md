@@ -40,7 +40,12 @@ Repository variable:
 | ------------- | ------------------------------------------------------------------------------------------------- |
 | `STORAGE_URL` | The R2 endpoint, same as `S3_ENDPOINT`. Public, baked into the web image for the `/storage` proxy |
 
-Create an environment named `production` if you want required reviewers on deploys.
+Better: store the `DEPLOY_*` secrets in the `production` environment (Settings, Environments) instead of as
+repository secrets, restrict that environment to the `main` branch and add a required reviewer. Then only an
+approved run on `main` can read the key. The workflow also refuses to build or deploy from any other ref.
+
+The deploy user is root-equivalent on the VM (it runs Docker). To limit what a leaked key can do, pin it in
+`authorized_keys` to a forced command that only runs the release steps, with the `restrict` option.
 
 ## A release
 

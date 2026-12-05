@@ -42,7 +42,7 @@ jobs:
   images:
     name: Image (${{ matrix.name }})
     needs: gate
-    if: needs.gate.outputs.enabled == 'true'
+    if: github.ref == 'refs/heads/main' && needs.gate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -87,9 +87,12 @@ jobs:
   deploy:
     name: Deploy to the VM
     needs: [gate, images]
-    if: needs.gate.outputs.enabled == 'true'
+    if: github.ref == 'refs/heads/main' && needs.gate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -106,7 +109,8 @@ jobs:
         env:
           TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
         run: |
-          scp -i ~/.ssh/deploy_key infra/compose.prod.yml infra/Caddyfile.prod "$TARGET:/opt/stego/"
+          SSH_OPTS=(-i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes)
+          scp "${SSH_OPTS[@]}" infra/compose.prod.yml infra/Caddyfile.prod "$TARGET:/opt/stego/"
       # The registry token lives only for this job. `up --wait` returns once migrate has exited with 0 and api, web
       # and the rest are healthy, and fails otherwise, so a failed migration or a failed readiness probe fails the job.
       - name: Pull, migrate and restart
@@ -118,14 +122,16 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           prefix="ghcr.io/${REPOSITORY,,}"
-          printf '%s' "$REGISTRY_TOKEN" | ssh -i ~/.ssh/deploy_key "$TARGET" \
+          SSH_OPTS=(-i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes)
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | ssh "${SSH_OPTS[@]}" "$TARGET" \
             "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
-          ssh -i ~/.ssh/deploy_key "$TARGET" bash -s <<EOF
+          ssh "${SSH_OPTS[@]}" "$TARGET" bash -s <<EOF
           set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           cd /opt/stego
           export IMAGE_PREFIX='$prefix' IMAGE_TAG='$IMAGE_TAG'
           docker compose --env-file .env -f compose.prod.yml pull
           docker compose --env-file .env -f compose.prod.yml up -d --remove-orphans --wait --wait-timeout 240
-          docker logout ghcr.io
           docker image prune -f
           EOF

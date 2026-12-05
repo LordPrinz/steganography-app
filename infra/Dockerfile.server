@@ -38,7 +38,7 @@ FROM runtime AS api
 COPY --from=build /out/api /usr/local/bin/stego-api
 ENV API_PORT=4000
 EXPOSE 4000
-# Readiness (Postgres is not part of it yet; Redis and the bucket are). Slow start: the first request loads the library.
+# Readiness (Postgres, Redis and the bucket). Slow start: the first request loads the library.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${API_PORT}/api/v1/health/ready" || exit 1
 CMD ["stego-api"]

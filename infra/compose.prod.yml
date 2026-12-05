@@ -7,17 +7,18 @@ name: stego
 
 x-image: &image
   restart: unless-stopped
-  env_file: .env
 
 services:
   # Release step: applies pending migrations, then exits. api and worker start only after it succeeded.
   migrate:
     image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-migrate:${IMAGE_TAG:-latest}
-    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
     restart: "no"
 
   api:
     <<: *image
+    env_file: .env
     image: ${IMAGE_PREFIX}-api:${IMAGE_TAG:-latest}
     depends_on:
       migrate:
@@ -28,6 +29,7 @@ services:
 
   worker:
     <<: *image
+    env_file: .env
     image: ${IMAGE_PREFIX}-worker:${IMAGE_TAG:-latest}
     depends_on:
       migrate:

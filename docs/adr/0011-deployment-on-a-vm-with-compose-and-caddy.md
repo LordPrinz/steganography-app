@@ -44,7 +44,9 @@ Caddy's certificates.
   the `DEPLOY_*` secrets and the `STORAGE_URL` variable exist. CI builds the same images on every pull request
   without pushing them. The setup and the secret list are in [deployment.md](../deployment.md).
 - **Application secrets** (`JWT_SECRET`, database, Redis and R2 credentials) live in `/opt/stego/.env` on the VM
-  with mode 600, not in GitHub, so a compromised workflow cannot read them. The workflow holds only the SSH key.
+  with mode 600, not stored in GitHub. They are not a hard boundary against a compromised workflow: the SSH deploy user
+  is root-equivalent through the `docker` group and can read the file. As hardening, restrict the deploy key with a
+  forced command (`command="...",restrict` in `authorized_keys`) that only runs the release script.
 
 ## Consequences
 
@@ -53,8 +55,6 @@ Caddy's certificates.
 - The CSP allows `'unsafe-inline'` for scripts and styles because Next inlines its bootstrap code. Moving to nonces
   needs a Next middleware and would let us drop it.
 - HSTS is sent without `includeSubDomains` and `preload`; add them once every subdomain is known to serve HTTPS.
-- The readiness endpoint checks Redis and the bucket but not Postgres, although #23 lists it. A database outage
-  surfaces as 5xx on the routes that use it. Adding the check is a small separate change.
 - Deploys are in place with a short gap while containers restart. Zero-downtime releases would need a second
   replica of api and web behind Caddy.
 - The VM, its firewall (only 80 and 443 open), updates and backups of the managed services are the team's job.
