@@ -42,7 +42,7 @@ services:
 
   # S3-compatible stand-in for Cloudflare R2 (MinIO no longer publishes images).
   rustfs:
-    image: rustfs/rustfs:1.0.4
+    image: rustfs/rustfs:1.0.7
     environment:
       RUSTFS_ACCESS_KEY: stego
       RUSTFS_SECRET_KEY: stego-secret
@@ -59,7 +59,7 @@ services:
 
   # Creates the bucket; 409 means it already exists.
   rustfs-init:
-    image: rustfs/rustfs:1.0.4
+    image: rustfs/rustfs:1.0.7
     depends_on:
       rustfs:
         condition: service_healthy
