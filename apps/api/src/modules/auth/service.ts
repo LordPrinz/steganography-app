@@ -139,9 +139,13 @@ export function createAuthService({
       const claims = accessTokens.verify(accessToken);
       if (!claims) return null;
       try {
-        if (await kv.get(denylistKey(claims.jti))) return null;
+        const [denied, marker] = await Promise.all([
+          kv.get(denylistKey(claims.jti)),
+          kv.get(revokedBeforeKey(claims.sub)),
+        ]);
+        if (denied) return null;
         // Issued in the same second as the revocation counts as before it: the safe side of the tie.
-        const revokedBefore = Number(await kv.get(revokedBeforeKey(claims.sub)));
+        const revokedBefore = Number(marker);
         if (revokedBefore && claims.iat <= revokedBefore) return null;
       } catch (error) {
         console.error("Access token denylist unavailable; skipping the check", error);

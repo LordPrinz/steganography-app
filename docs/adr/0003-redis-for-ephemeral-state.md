@@ -39,6 +39,9 @@ keeps. Bun 1.4 ships a Redis client (`RedisClient` / `Bun.redis`), so Redis adds
   token lifetime. `authenticate` refuses that user's tokens issued at or before it. It fails open like the
   denylist: while Redis is down the marker is neither written nor read, so tokens issued before the reuse
   stay valid until they expire (15 minutes at most) while every refresh token is revoked in Postgres.
+  Replaying any old stolen refresh token re-triggers the revocation. That is accepted: the attacker already
+  holds a credential, and the refresh route is rate limited. The marker write is not atomic with the Postgres
+  revocation, so a Redis failure between the two leaves the same fail-open window.
 
 ## Update: the hidden message in transit (#50)
 
