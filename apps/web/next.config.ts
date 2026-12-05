@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
 const apiUrl = process.env.API_URL ?? "http://localhost:4000";
@@ -17,6 +18,11 @@ const securityHeaders = [
 
 const config: NextConfig = {
   reactStrictMode: true,
+  // The container image (infra/Dockerfile.web) ships the traced standalone server. The workspace root is
+  // the tracing root so files of the symlinked `@stego/contracts` package are included.
+  ...(process.env.NEXT_STANDALONE
+    ? { output: "standalone" as const, outputFileTracingRoot: resolve(process.cwd(), "../..") }
+    : {}),
   transpilePackages: ["@stego/contracts"],
   // Stego images must reach the browser byte-for-byte; Next's optimizer would re-encode them.
   images: { unoptimized: true },

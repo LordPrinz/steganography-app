@@ -1,0 +1,27 @@
+# Production front door (ADR 11). Next, the API and the worker are not published; this proxy is the only way in,
+# so it can be the one to set X-Client-IP (see infra/Caddyfile and docs/DESIGN.md, "Client IP").
+{
+	admin off
+	email {$ACME_EMAIL}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# On every response, the proxied /api and /storage ones included: Next's own headers() skip rewrites.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		# Next inlines its bootstrap scripts and styles, so script-src and style-src need 'unsafe-inline' until the
+		# app moves to nonces. Everything else is closed: images come from this origin (/storage is proxied), blob:
+		# (object URLs of decoded images) and data:; connections only go to this origin.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	reverse_proxy web:3000 {
+		header_up X-Client-IP {remote_host}
+	}
+}

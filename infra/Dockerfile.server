@@ -1,0 +1,56 @@
+# syntax=docker/dockerfile:1
+# Images for the API, the worker and the migration release step (ADR 11). Build from the repository root:
+#   docker build -f infra/Dockerfile.server --target api -t stego-api .
+# Targets: api, worker, migrate.
+
+ARG BUN_VERSION=1.4.4
+
+# --- build: C compiler for @stego/native, then bun build --compile ---
+FROM oven/bun:${BUN_VERSION} AS build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+ENV HUSKY=0
+COPY . .
+# Scripts are skipped so husky and the optional postinstall build stay out of it; the library is built below.
+RUN bun install --frozen-lockfile --ignore-scripts
+RUN bun run native:build
+RUN bun build apps/api/src/index.ts --compile --minify --sourcemap --outfile /out/api \
+    && bun build apps/worker/src/index.ts --compile --minify --sourcemap --outfile /out/worker
+# Not compiled: the migrator reads migrations/*.sql relative to its own file, so the bundle sits next to them.
+RUN bun build packages/db/scripts/migrate.ts --target=bun --outfile /out/migrate/src/migrate.js \
+    && cp -r packages/db/migrations /out/migrate/migrations
+
+# --- runtime base: only what a compiled binary and the shared library need ---
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 stego \
+    && useradd --system --uid 10001 --gid stego --no-create-home --shell /usr/sbin/nologin stego
+COPY --from=build /src/packages/native/build/libstego.so /usr/local/lib/libstego.so
+ENV STEGO_NATIVE_LIB=/usr/local/lib/libstego.so \
+    NODE_ENV=production
+USER stego
+
+FROM runtime AS api
+COPY --from=build /out/api /usr/local/bin/stego-api
+ENV API_PORT=4000
+EXPOSE 4000
+# Readiness (Postgres is not part of it yet; Redis and the bucket are). Slow start: the first request loads the library.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${API_PORT}/api/v1/health/ready" || exit 1
+CMD ["stego-api"]
+
+# The worker has no HTTP port; the orchestrator restarts it when the process exits.
+FROM runtime AS worker
+COPY --from=build /out/worker /usr/local/bin/stego-worker
+CMD ["stego-worker"]
+
+# Release step: applies pending migrations and exits. Needs only DATABASE_URL.
+FROM oven/bun:${BUN_VERSION}-slim AS migrate
+WORKDIR /app
+COPY --from=build /out/migrate/ ./
+USER bun
+CMD ["bun", "src/migrate.js"]

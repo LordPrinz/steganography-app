@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# Next.js standalone server (ADR 11). Build from the repository root:
+#   docker build -f infra/Dockerfile.web --build-arg STORAGE_URL=https://<account>.r2.cloudflarestorage.com -t stego-web .
+#
+# Next resolves its rewrites (/api and /storage) at build time, so API_URL and STORAGE_URL are build arguments.
+
+ARG BUN_VERSION=1.4.4
+ARG NODE_VERSION=24
+
+FROM oven/bun:${BUN_VERSION} AS bun
+
+FROM node:${NODE_VERSION}-bookworm-slim AS build
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+WORKDIR /src
+ENV HUSKY=0 NEXT_TELEMETRY_DISABLED=1 NEXT_STANDALONE=1
+COPY . .
+RUN bun install --frozen-lockfile --ignore-scripts
+ARG API_URL=http://api:4000
+ARG STORAGE_URL
+ENV API_URL=${API_URL} STORAGE_URL=${STORAGE_URL}
+RUN test -n "$STORAGE_URL" || (echo "STORAGE_URL build argument is required" >&2; exit 1)
+RUN bun run build
+
+FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+COPY --from=build --chown=node:node /src/apps/web/.next/standalone ./
+COPY --from=build --chown=node:node /src/apps/web/.next/static ./apps/web/.next/static
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"
+CMD ["node", "apps/web/server.js"]

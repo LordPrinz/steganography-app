@@ -10,7 +10,12 @@ import { join } from "node:path";
 /** Must equal STEGO_ABI_VERSION in c/stego.h. */
 export const ABI_VERSION = 1;
 
-const LIBRARY_PATH = join(import.meta.dir, "..", "build", `libstego.${suffix}`);
+/**
+ * A binary made by `bun build --compile` has no source tree to resolve against, so the container image
+ * sets STEGO_NATIVE_LIB to the path of the shared library it ships (ADR 11).
+ */
+const LIBRARY_PATH =
+  process.env.STEGO_NATIVE_LIB ?? join(import.meta.dir, "..", "build", `libstego.${suffix}`);
 
 const symbols = {
   stego_abi_version: { args: [], returns: "i32" },
