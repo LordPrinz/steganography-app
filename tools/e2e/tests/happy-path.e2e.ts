@@ -13,6 +13,34 @@ test("sign up, encode, download, decode, run the lab and find it all in the hist
   const message = page.getByLabel("Message");
   const picker = page.locator('input[type="file"]');
 
+  // The browser reports every blocked inline script, style or image as a securitypolicyviolation event. The
+  // binding outlives page loads, so violations of every page of the walk-through are collected.
+  const violations: string[] = [];
+  await page.exposeFunction("reportCspViolation", (text: string) => violations.push(text));
+  await page.addInitScript(`
+    document.addEventListener("securitypolicyviolation", (event) => {
+      window.reportCspViolation(event.violatedDirective + " " + event.blockedURI + " " + event.sourceFile + ":" + event.lineNumber);
+    });
+  `);
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+
+  await test.step("serve a strict CSP with a nonce", async () => {
+    const response = await page.goto("/sign-up");
+    const csp = response?.headers()["content-security-policy"] ?? "";
+    const scriptSrc = csp.split("; ").find((part) => part.startsWith("script-src ")) ?? "";
+    const styleSrc = csp.split("; ").find((part) => part.startsWith("style-src ")) ?? "";
+    expect(scriptSrc).toMatch(/'nonce-[A-Za-z0-9+/=]+'/);
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
+    // `next dev` loosens style-src for its overlay; CI serves the production build.
+    if (process.env.CI) expect(styleSrc).not.toContain("'unsafe-inline'");
+    // The nonce of the header is the one on the page's own scripts. The DOM hides the attribute, the HTML has it.
+    const nonce = /'nonce-([^']+)'/.exec(scriptSrc)?.[1];
+    expect(await response?.text()).toContain(`nonce="${nonce}"`);
+  });
+
   await test.step("sign up", async () => {
     await page.goto("/sign-up");
     await page.getByLabel("E-mail").fill(email);
@@ -90,5 +118,12 @@ test("sign up, encode, download, decode, run the lab and find it all in the hist
     await expect(decodes.filter({ has: page.getByText("Auto", { exact: true }) })).toHaveCount(1);
     await expect(ofType("Experiment")).toHaveCount(1);
     for (const row of await rows.all()) await expect(row).toContainText("Succeeded");
+  });
+
+  await test.step("the whole walk-through broke no CSP rule", async () => {
+    expect(violations).toEqual([]);
+    expect(
+      consoleErrors.filter((text) => /content security policy|refused to/i.test(text)),
+    ).toEqual([]);
   });
 });

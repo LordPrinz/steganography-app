@@ -49,8 +49,15 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   `HANDOFF_ENCRYPTION_KEY` lives in the API and worker environment, so someone who can read Redis and those
   processes still gets everything, and a Redis that can be written to can delete or replay values. Production
   Redis needs a password, a private network and TLS (`rediss://`, ST-23).
-- **Production headers.** `infra/Caddyfile.prod` sends HSTS and a Content-Security-Policy on every response
-  (ADR 11, #98). The CSP keeps `'unsafe-inline'` for scripts and styles until the app uses nonces. HSTS has no
+- **Production headers.** `infra/Caddyfile.prod` sends HSTS, nosniff, no framing and a referrer policy on every
+  response (ADR 11, #98). The Content-Security-Policy comes from Next instead (`apps/web/src/proxy.ts`,
+  `src/lib/csp.ts`): a fresh nonce per request, `script-src 'self' 'nonce-...' 'strict-dynamic'` and
+  `style-src 'self' 'nonce-...'`, so neither scripts nor styles may be inline without it. The one inline script
+  we add ourselves (next-themes) gets the nonce, every page renders per request, and zod's JIT (which probes
+  `new Function`) is switched off in the browser, so production needs no `'unsafe-eval'`. `next dev` adds
+  `'unsafe-eval'` and `'unsafe-inline'` for styles, because React's dev tooling and the dev overlay need them.
+  The CSP covers pages only: the proxied `/api` and `/storage` responses are JSON and PNG. The happy-path e2e
+  test checks the header, the nonce in the HTML and that the browser reports no violation. HSTS has no
   `includeSubDomains` or `preload` yet.
 - **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
   design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.

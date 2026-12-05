@@ -1,3 +1,5 @@
+import "./browser-csp.ts";
+
 export * from "./attacks.ts";
 export * from "./auth.ts";
 export * from "./errors.ts";

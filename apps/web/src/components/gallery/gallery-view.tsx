@@ -207,7 +207,7 @@ function Thumbnail({ id, className }: { id: string; className?: string }) {
   return (
     // biome-ignore lint/performance/noImgElement: presigned PNGs are shown as stored.
     <img
-      src={detail.data.url}
+      src={sameOriginImageUrl(detail.data.url)}
       alt=""
       loading="lazy"
       onError={retry.onError}
@@ -347,7 +347,7 @@ function PreviewSheet({ imageId, onClose }: { imageId: string | null; onClose: (
             <>
               {/* biome-ignore lint/performance/noImgElement: presigned PNGs are shown as stored. */}
               <img
-                src={image.url}
+                src={sameOriginImageUrl(image.url)}
                 alt=""
                 onError={retry.onError}
                 onLoad={retry.onLoad}

@@ -7,7 +7,7 @@ import { KeyProvider } from "@/components/keys/key-provider.tsx";
 import { replaceSession } from "@/hooks/use-session.ts";
 import { ApiRequestError } from "@/lib/api.ts";
 
-export function Providers({ children }: { children: ReactNode }) {
+export function Providers({ children, nonce }: { children: ReactNode; nonce?: string }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -22,7 +22,13 @@ export function Providers({ children }: { children: ReactNode }) {
       }),
   );
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      disableTransitionOnChange
+      nonce={nonce}
+    >
       <QueryClientProvider client={queryClient}>
         <KeyProvider>{children}</KeyProvider>
       </QueryClientProvider>
