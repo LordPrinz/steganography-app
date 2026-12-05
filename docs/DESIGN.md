@@ -188,8 +188,8 @@ each kernel with a naive TS oracle, and an ASan/UBSan harness checks memory safe
     only when the client did not send one), so Caddy (`infra/Caddyfile`) sits in front of Next and sets
     `X-Client-IP` from the TCP connection. Next passes it on, and the API believes it only from peers in
     `TRUSTED_PROXIES` (the Next server); from anyone else it uses the socket address. **In production Next
-    must be reachable only through Caddy**, or clients can pick their own IP. Deployment (ST-23) has to
-    keep that.
+    must be reachable only through Caddy**, or clients can pick their own IP. `infra/compose.prod.yml` keeps
+    that (ADR 11).
 - The baseline is checked by `apps/api/src/security.test.ts`; findings and accepted risks are in
   [security-review.md](security-review.md).
 - Storage: private bucket, keys `users/{userId}/{uuid}.png`, short-lived presigned URLs issued only

@@ -10,7 +10,12 @@ import { join } from "node:path";
 /** Must equal STEGO_ABI_VERSION in c/stego.h. */
 export const ABI_VERSION = 1;
 
-const LIBRARY_PATH = join(import.meta.dir, "..", "build", `libstego.${suffix}`);
+/**
+ * A binary made by `bun build --compile` has no source tree to resolve against, so the container image
+ * sets STEGO_NATIVE_LIB to the path of the shared library it ships (ADR 11).
+ */
+const LIBRARY_PATH =
+  process.env.STEGO_NATIVE_LIB || join(import.meta.dir, "..", "build", `libstego.${suffix}`);
 
 const symbols = {
   stego_abi_version: { args: [], returns: "i32" },
@@ -219,7 +224,7 @@ export function openLibrary(path: string): NativeSymbols {
     library = dlopen(path, symbols);
   } catch (cause) {
     throw new NativeLibraryError(
-      `Cannot load ${path}. Build it with \`bun run native:build\` (needs a C compiler).`,
+      `Cannot load ${path}. Set STEGO_NATIVE_LIB to a built libstego, or build it with \`bun run native:build\` (needs a C compiler).`,
       { cause },
     );
   }

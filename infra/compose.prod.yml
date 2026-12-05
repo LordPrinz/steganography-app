@@ -1,0 +1,78 @@
+# Production stack for a single VM (ADR 11). Postgres, Redis and the bucket are managed services; nothing here
+# runs a database. Settings come from the `.env` file next to this one (see docs/deployment.md).
+#
+#   docker compose --env-file .env -f compose.prod.yml pull
+#   docker compose --env-file .env -f compose.prod.yml up -d --remove-orphans
+name: stego
+
+x-image: &image
+  restart: unless-stopped
+
+services:
+  # Release step: applies pending migrations, then exits. api and worker start only after it succeeded.
+  migrate:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX}-migrate:${IMAGE_TAG:-latest}
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+    restart: "no"
+
+  api:
+    <<: *image
+    env_file: .env
+    image: ${IMAGE_PREFIX}-api:${IMAGE_TAG:-latest}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      internal:
+    mem_limit: 1g
+
+  worker:
+    <<: *image
+    env_file: .env
+    image: ${IMAGE_PREFIX}-worker:${IMAGE_TAG:-latest}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      internal:
+    mem_limit: 2g
+
+  web:
+    <<: *image
+    image: ${IMAGE_PREFIX}-web:${IMAGE_TAG:-latest}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      internal:
+        # Fixed, so TRUSTED_PROXIES can name the one peer whose X-Client-IP the API believes.
+        ipv4_address: 172.28.0.10
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks:
+      internal:
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  caddy-data:

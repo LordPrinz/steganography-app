@@ -5,6 +5,7 @@ import {
   createRefreshTokenRepository,
   createUserKeyRepository,
   createUserRepository,
+  pingDb,
 } from "@stego/db";
 import { createRedisStore, createRedisWakePublisher, keepConnected } from "@stego/kv";
 import { createS3ObjectStore } from "@stego/storage";
@@ -25,6 +26,7 @@ const storage = createS3ObjectStore({
 const db = createDb(env.DATABASE_URL);
 const server = createServer({
   port: env.API_PORT,
+  db: { ping: () => pingDb(db) },
   kv: createRedisStore(redis),
   wake: createRedisWakePublisher(redis),
   storage,

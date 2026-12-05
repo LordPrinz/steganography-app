@@ -1,0 +1,16 @@
+**/node_modules
+**/.next
+**/dist
+**/coverage
+packages/native/build
+**/.git
+**/.env
+**/.env.*
+!**/.env.example
+graphify-out
+.playwright-mcp
+.claude
+.omc
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo

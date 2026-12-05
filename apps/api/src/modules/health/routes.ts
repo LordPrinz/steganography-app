@@ -7,11 +7,12 @@ import { json } from "../../lib/http.ts";
 const startedAt = performance.now();
 
 export interface HealthDeps {
+  db: { ping(): Promise<boolean> };
   kv: Pick<KeyValueStore, "ping">;
   storage: Pick<ObjectStore, "ping">;
 }
 
-export function healthRoutes({ kv, storage }: HealthDeps) {
+export function healthRoutes({ db, kv, storage }: HealthDeps) {
   return {
     /** Liveness: the process is up. */
     "/health": {
@@ -25,12 +26,20 @@ export function healthRoutes({ kv, storage }: HealthDeps) {
     /** Readiness: the dependencies the API needs answer. */
     "/health/ready": {
       GET: async () => {
-        const [redisUp, storageUp] = await Promise.all([kv.ping(), storage.ping()]);
-        const ready = redisUp && storageUp;
+        const [postgresUp, redisUp, storageUp] = await Promise.all([
+          db.ping(),
+          kv.ping(),
+          storage.ping(),
+        ]);
+        const ready = postgresUp && redisUp && storageUp;
         return json<ReadinessResponse>(
           {
             status: ready ? "ready" : "unavailable",
-            checks: { redis: redisUp ? "up" : "down", storage: storageUp ? "up" : "down" },
+            checks: {
+              postgres: postgresUp ? "up" : "down",
+              redis: redisUp ? "up" : "down",
+              storage: storageUp ? "up" : "down",
+            },
           },
           { status: ready ? 200 : 503 },
         );

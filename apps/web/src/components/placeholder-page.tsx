@@ -58,6 +58,7 @@ function BackendCard() {
             <Badge variant={data.status === "ready" ? "secondary" : "destructive"}>
               {data.status}
             </Badge>
+            <span className="text-muted-foreground">Postgres: {data.checks.postgres}</span>
             <span className="text-muted-foreground">Redis: {data.checks.redis}</span>
             <span className="text-muted-foreground">Storage: {data.checks.storage}</span>
           </>

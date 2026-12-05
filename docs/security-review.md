@@ -38,8 +38,9 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   access token lives out its 15 minutes.
 - **The user's stego key sits in Redis in plain base64url** under `op:{id}:key` for up to 15 minutes while a keyed
   operation waits for the worker (ADR 10). Production Redis needs a password, a private network and TLS.
-- **Production headers.** HSTS and a Content-Security-Policy belong on the production front door (Caddy,
-  ST-23). The Next headers above do not replace them.
+- **Production headers.** `infra/Caddyfile.prod` sends HSTS and a Content-Security-Policy on every response
+  (ADR 11, #98). The CSP keeps `'unsafe-inline'` for scripts and styles until the app uses nonces. HSTS has no
+  `includeSubDomains` or `preload` yet.
 - **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
   design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.
 - **Failed logins throttle the account, not only the IP.** The per-e-mail login limit lets anyone lock a known

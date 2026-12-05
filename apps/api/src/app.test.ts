@@ -9,6 +9,7 @@ const kv = createMemoryStore();
 const storage = createMemoryObjectStore();
 const server = createServer(testServerDeps({ kv, storage }));
 const redisDown = createServer(testServerDeps({ kv: { ...kv, ping: async () => false }, storage }));
+const postgresDown = createServer(testServerDeps({ kv, storage, db: { ping: async () => false } }));
 const storageDown = createServer(
   testServerDeps({ kv, storage: { ...storage, ping: async () => false } }),
 );
@@ -16,6 +17,7 @@ afterAll(() => {
   server.stop(true);
   redisDown.stop(true);
   storageDown.stop(true);
+  postgresDown.stop(true);
 });
 
 describe("api", () => {
@@ -30,7 +32,7 @@ describe("api", () => {
     expect(res.status).toBe(200);
     expect(ReadinessResponse.parse(await res.json())).toEqual({
       status: "ready",
-      checks: { redis: "up", storage: "up" },
+      checks: { postgres: "up", redis: "up", storage: "up" },
     });
   });
 
@@ -38,7 +40,18 @@ describe("api", () => {
     const res = await fetch(new URL("/api/v1/health/ready", redisDown.url));
     expect(res.status).toBe(503);
     expect(ReadinessResponse.parse(await res.json()).checks).toEqual({
+      postgres: "up",
       redis: "down",
+      storage: "up",
+    });
+  });
+
+  test("GET /api/v1/health/ready returns 503 when Postgres is down", async () => {
+    const res = await fetch(new URL("/api/v1/health/ready", postgresDown.url));
+    expect(res.status).toBe(503);
+    expect(ReadinessResponse.parse(await res.json()).checks).toEqual({
+      postgres: "down",
+      redis: "up",
       storage: "up",
     });
   });
@@ -47,6 +60,7 @@ describe("api", () => {
     const res = await fetch(new URL("/api/v1/health/ready", storageDown.url));
     expect(res.status).toBe(503);
     expect(ReadinessResponse.parse(await res.json()).checks).toEqual({
+      postgres: "up",
       redis: "up",
       storage: "down",
     });
