@@ -8,7 +8,7 @@ import { useStegoKey } from "@/components/keys/key-provider.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card.tsx";
-import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
 import { ApiRequestError } from "@/lib/api.ts";
 import { verifyKey } from "@/lib/key-api.ts";
 import { keyRefusalMessage, keyRequestErrorMessage } from "@/lib/key-errors.ts";
@@ -112,7 +112,7 @@ export function KeyRetryCard({
             >
               {checking && <Loader2 className="animate-spin" />}
               {cooldown.secondsLeft > 0
-                ? `Try again in ${cooldown.secondsLeft}s`
+                ? `Try again in ${formatCountdown(cooldown.secondsLeft)}`
                 : checking
                   ? "Checking…"
                   : "Check key"}

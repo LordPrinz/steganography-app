@@ -350,7 +350,7 @@ describe.each(backends)("auth API (%s)", (_name, backend) => {
       expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
     });
 
-    test("a successful login clears the account count", async () => {
+    test("a successful login does not reset the account count", async () => {
       const kv = createMemoryStore();
       const client = await start({ kv, trustedProxies: LOOPBACK });
       await client.register();
@@ -359,7 +359,7 @@ describe.each(backends)("auth API (%s)", (_name, backend) => {
       await login(client, "10.0.0.2");
       expect((await account.peek(EMAIL)).count).toBe(2);
       expect((await login(client, "10.0.0.3", EMAIL, PASSWORD)).status).toBe(200);
-      expect((await account.peek(EMAIL)).count).toBe(0);
+      expect((await account.peek(EMAIL)).count).toBe(3);
     });
   });
 

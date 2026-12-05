@@ -26,8 +26,8 @@ export function authErrorMessage(error: unknown, action: AuthAction): string {
           : "Invalid e-mail or password.";
       case 429:
         return error.retryAfterSeconds
-          ? `Too many attempts. Try again in ${formatWait(error.retryAfterSeconds)}.`
-          : "Too many attempts. Try again in a few minutes.";
+          ? `Too many attempts. Try again in ${formatWait(error.retryAfterSeconds)}. Devices that are already signed in keep working.`
+          : "Too many attempts. Try again in a few minutes. Devices that are already signed in keep working.";
     }
   }
   return "Something went wrong. Try again.";

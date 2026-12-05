@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/card.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
-import { useCooldown } from "@/hooks/use-cooldown.ts";
+import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
 import { useSession } from "@/hooks/use-session.ts";
 import { ApiRequestError } from "@/lib/api.ts";
 import { type AuthAction, authErrorMessage } from "@/lib/auth-errors.ts";
@@ -254,7 +254,7 @@ export function AuthForm({ action, next }: { action: AuthAction; next?: string }
           >
             {mutation.isPending && <Loader2 className="animate-spin" />}
             {cooldown.secondsLeft > 0
-              ? `Try again in ${cooldown.secondsLeft}s`
+              ? `Try again in ${formatCountdown(cooldown.secondsLeft)}`
               : mutation.isPending
                 ? copy.pending
                 : copy.submit}

@@ -22,10 +22,10 @@ const MINUTE = 60_000;
  *
  * Attempts per account are different: each one takes a slot with an atomic INCR before the password is
  * checked, so a parallel burst from many IPs cannot get more than `limit` guesses per window. Past the
- * limit the account is locked for the rest of the window and even the right password gets a 429. That
- * lets anyone who knows an e-mail block its owner for up to 15 minutes (docs/security-review.md); it is
- * bounded because the window is fixed and refused attempts do not extend it, and a successful login
- * clears the count.
+ * limit the account is locked for the rest of the window and even the right password gets a 429, except
+ * for a known client: an (e-mail, IP bucket) pair that logged in with the right password in the last 30
+ * days skips the account counter. A success never resets the counter, or the owner's logins would hand
+ * an attacker a fresh budget. See docs/security-review.md for what an attacker can still do.
  */
 export const AUTH_RATE_LIMITS = {
   loginIp: { name: "login-ip", limit: 20, windowMs: 15 * MINUTE },
@@ -34,6 +34,9 @@ export const AUTH_RATE_LIMITS = {
   registerIp: { name: "register-ip", limit: 5, windowMs: 60 * MINUTE },
   refreshIp: { name: "refresh-ip", limit: 60, windowMs: 15 * MINUTE },
 } satisfies Record<string, RateLimitOptions>;
+
+/** How long a successful login keeps its (e-mail, IP bucket) pair exempt from the account lock. */
+const KNOWN_CLIENT_TTL_MS = 30 * 24 * 60 * MINUTE;
 
 export interface AuthRoutesDeps {
   auth: AuthService;
@@ -70,6 +73,9 @@ export function authRoutes({
     Object.entries(AUTH_RATE_LIMITS).map(([key, options]) => [key, createRateLimiter(kv, options)]),
   ) as Record<keyof typeof AUTH_RATE_LIMITS, RateLimiter>;
   const requireUser = createRequireUser(auth);
+  // Hashed, so neither the e-mail nor the IP is stored in Redis.
+  const knownKey = (email: string, from: string) =>
+    `login-known:${new Bun.CryptoHasher("sha256").update(JSON.stringify([email, from])).digest("hex")}`;
   const ip = (req: Request, server: Server<unknown>) =>
     ipBucket(clientIp(req, server, trustedProxies));
 
@@ -115,9 +121,16 @@ export function authRoutes({
         await enforce(() => limiters.loginIp.hit(from));
         const { email, password } = await parseBody(req, LoginRequest);
         const failureKey = JSON.stringify([email, from]);
+        // Not atomic with the failure count below, which is fine: loginAccount already caps guesses.
         await enforce(() => limiters.loginFailures.peek(failureKey));
+        // Only a correct password sets this key, so it cannot be obtained by guessing. Fail open: when
+        // Redis is down the account counter is down too (ADR 0003).
+        const known = await kv.get(knownKey(email, from)).then(
+          (value) => value !== null,
+          () => false,
+        );
         // Reserved before the password is checked, so concurrent requests cannot all slip under the limit.
-        await enforce(() => limiters.loginAccount.hit(email));
+        if (!known) await enforce(() => limiters.loginAccount.hit(email));
 
         const session = await auth.login(email, password);
         if (!session) {
@@ -126,8 +139,8 @@ export function authRoutes({
           });
           throw new HttpError(401, "invalid_credentials", "Invalid e-mail or password");
         }
-        await limiters.loginAccount.reset(email).catch((error) => {
-          console.error("Rate limiter unavailable; account login count not cleared", error);
+        await kv.set(knownKey(email, from), "1", KNOWN_CLIENT_TTL_MS).catch((error) => {
+          console.error("Store unavailable; known client not remembered", error);
         });
         return setSession(req, session);
       },

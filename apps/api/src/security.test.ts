@@ -1013,9 +1013,14 @@ describe("rate limits trigger", () => {
 describe.each(kvNamed)("login throttle per account (%s)", (_name, { make }) => {
   const limit = AUTH_RATE_LIMITS.loginAccount.limit;
   const PASSWORD = "correct horse battery";
-  const attempt = (server: { url: URL }, ip: string, password: string) =>
+  const attempt = (
+    server: { url: URL },
+    ip: string,
+    password: string,
+    email = "victim@example.com",
+  ) =>
     raw(server, "POST", "/auth/login", {
-      ...appJson({ email: "victim@example.com", password }),
+      ...appJson({ email, password }),
       headers: { origin: TEST_ORIGIN, "content-type": "application/json", "x-client-ip": ip },
     });
   const start = async () => {
@@ -1026,6 +1031,9 @@ describe.each(kvNamed)("login throttle per account (%s)", (_name, { make }) => {
       trustedProxies: new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]),
     });
     await booted.client("victim@example.com");
+    // Registering logged in once, which took a slot; the tests start from an empty counter.
+    const digest = new Bun.CryptoHasher("sha256").update("victim@example.com").digest("hex");
+    await kv.del(`ratelimit:${AUTH_RATE_LIMITS.loginAccount.name}:${digest}`);
     return { ...booted, kv, recorder };
   };
 
@@ -1041,7 +1049,7 @@ describe.each(kvNamed)("login throttle per account (%s)", (_name, { make }) => {
     expect(statuses.filter((s) => s === 429)).toHaveLength(burst - limit);
   }, 60_000);
 
-  test("the lockout ends with the window and a successful login clears the count", async () => {
+  test("the lockout is an expiring counter, and a lifted lock lets the owner in", async () => {
     const { server, kv } = await start();
     const key = new Bun.CryptoHasher("sha256").update("victim@example.com").digest("hex");
     await Promise.all(
@@ -1057,9 +1065,79 @@ describe.each(kvNamed)("login throttle per account (%s)", (_name, { make }) => {
 
     await kv.del(`ratelimit:${AUTH_RATE_LIMITS.loginAccount.name}:${key}`);
     expect((await attempt(server, "203.0.113.2", PASSWORD)).status).toBe(200);
-    // The success cleared the count: a full budget of guesses is available again.
-    for (let i = 0; i < 5; i++)
-      expect((await attempt(server, "203.0.113.3", "wrong password")).status).toBe(401);
+  }, 60_000);
+
+  const lock = (server: { url: URL }, email = "victim@example.com") =>
+    Promise.all(
+      Array.from({ length: limit }, (_, i) =>
+        attempt(server, `198.51.100.${i + 1}`, "wrong password", email),
+      ),
+    );
+
+  test("a locked account refuses an unknown IP with the same 429 whether or not it exists", async () => {
+    const { server } = await start();
+    await lock(server);
+    await lock(server, "nobody@example.com");
+    const real = await attempt(server, "203.0.113.1", PASSWORD);
+    const ghost = await attempt(server, "203.0.113.1", PASSWORD, "nobody@example.com");
+    expect([real.status, ghost.status]).toEqual([429, 429]);
+    expect(await real.text()).toBe(await ghost.text());
+    expect(real.headers.get("content-type")).toBe(ghost.headers.get("content-type"));
+    const windowSeconds = AUTH_RATE_LIMITS.loginAccount.windowMs / 1000;
+    for (const res of [real, ghost]) {
+      const retryAfter = Number(res.headers.get("retry-after"));
+      expect(Number.isInteger(retryAfter)).toBe(true);
+      expect(retryAfter).toBeGreaterThan(0);
+      expect(retryAfter).toBeLessThanOrEqual(windowSeconds);
+    }
+  }, 60_000);
+
+  test("a known client gets in while the account is locked; an unknown IP does not", async () => {
+    const { server } = await start();
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(200);
+    await lock(server);
+    expect((await attempt(server, "203.0.113.1", PASSWORD)).status).toBe(429);
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(200);
+    // The exemption is for the account lock only: wrong guesses from it are still just 401s.
+    expect((await attempt(server, "192.0.2.10", "wrong password")).status).toBe(401);
+  }, 60_000);
+
+  test("a known client still hits its own failure limit", async () => {
+    const { server } = await start();
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(200);
+    for (let i = 0; i < AUTH_RATE_LIMITS.loginFailures.limit; i++) {
+      expect((await attempt(server, "192.0.2.10", "wrong password")).status).toBe(401);
+    }
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(429);
+  }, 60_000);
+
+  test("a success from one IP does not exempt another, and a wrong password exempts nobody", async () => {
+    const { server, kv } = await start();
+    const key = new Bun.CryptoHasher("sha256").update("victim@example.com").digest("hex");
+    expect((await attempt(server, "192.0.2.20", "wrong password")).status).toBe(401);
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(200);
+    await kv.del(`ratelimit:${AUTH_RATE_LIMITS.loginAccount.name}:${key}`);
+    await lock(server);
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(200);
+    expect((await attempt(server, "192.0.2.11", PASSWORD)).status).toBe(429);
+    expect((await attempt(server, "192.0.2.20", PASSWORD)).status).toBe(429);
+  }, 60_000);
+
+  test("a success does not reset the account counter", async () => {
+    const { server, kv } = await start();
+    const key = new Bun.CryptoHasher("sha256").update("victim@example.com").digest("hex");
+    for (let i = 0; i < 3; i++) await attempt(server, `198.51.100.${i + 1}`, "wrong password");
+    expect((await attempt(server, "203.0.113.2", PASSWORD)).status).toBe(200);
+    const counter = await kv.increment(`ratelimit:${AUTH_RATE_LIMITS.loginAccount.name}:${key}`, 1);
+    expect(counter.count).toBe(5);
+  }, 60_000);
+
+  test("the known-client key is a hash with a 30-day expiry", async () => {
+    const { server, recorder } = await start();
+    expect((await attempt(server, "192.0.2.10", PASSWORD)).status).toBe(200);
+    const entry = recorder.writes.find(({ key }) => key.startsWith("login-known:"));
+    expect(entry?.key).toMatch(/^login-known:[0-9a-f]{64}$/);
+    expect(entry?.ttlMs).toBe(30 * 24 * 60 * 60_000);
   }, 60_000);
 
   test("with the store down logins still work (ADR 0003)", async () => {
@@ -1252,6 +1330,7 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   const allowed = [
     /^ratelimit:[a-z0-9-]+:[0-9a-f]{64}$/,
+    /^login-known:[0-9a-f]{64}$/,
     new RegExp(`^auth:denylist:${UUID}$`),
     new RegExp(`^auth:revoked-before:${UUID}$`),
     new RegExp(`^op:${UUID}:(message|key|revealed|view|progress)$`),

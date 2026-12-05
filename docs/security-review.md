@@ -52,6 +52,9 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   per-account counter (30 per 15 minutes, keyed by a SHA-256 of the e-mail) with an atomic increment
   before the password is checked, so a parallel burst from many IPs gets at most 30 guesses per window.
   Past that the account is locked until the fixed window ends and even the right password gets a 429.
-  The trade-off: anyone who knows an e-mail can lock its owner out for up to 15 minutes. It is bounded
-  because refused attempts do not extend the window, and a successful login clears the count. Per-IP and
+  The trade-off: anyone who knows an e-mail can keep it locked for unknown IPs with about 2 requests a
+  minute from 2 IPs (the 30 slots refill when the window ends, and two IPs can send 20 each per window). A known client, meaning an e-mail and
+  IP bucket that logged in with the right password in the last 30 days, skips the account counter
+  (`login-known:`, a hashed key), so the owner's usual devices are unaffected, and a success never resets
+  the counter. Existing sessions and token refresh are unaffected too. Per-IP and
   per-e-mail-and-IP limits still apply, and the counter fails open while Redis is down (ADR 0003).
