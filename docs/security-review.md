@@ -6,16 +6,17 @@ and on Redis with `TEST_REDIS_URL` (CI sets both). The per-module suites keep th
 
 ## What is covered
 
-| Criterion                  | Test group                                                                                                                                                                                                                                                                         |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IDOR on every resource     | `IDOR`: images, operations, experiments, keys, forged cursors, malformed ids, cached views, revealed messages, and a 401 on every protected route                                                                                                                                  |
-| Upload abuse               | `upload abuse`: non-image types, polyglot tails, headers that lie about their size (PNG, JPEG, WebP) and a genuine over-cap PNG, each refused as `invalid_image` by the pixel cap, 10 MiB and body caps, bad multipart, hostile file names                                         |
-| Token tampering            | `token tampering`: edited payload or signature, `alg` none and others, wrong secret, raw secret as key, expiry, wrong claim types, refresh token misuse, cookie attributes, no internals in a 500                                                                                  |
-| CSRF                       | `CSRF`: every state-changing route against eleven wrong or missing Origins, with proof that nothing changed                                                                                                                                                                        |
-| Rate limits trigger        | `rate limits trigger`: register, login (IP and per e-mail), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                                                                                                          |
-| Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                                                                                                        |
-| Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                                                                                                             |
-| Redis keys                 | `Redis holds hashes and ids only`: a full session, then every key checked against the allowed shapes, and no value holds an e-mail, an IP or a password. The cached `op:{id}:view` holds the owner's user id on purpose (it answers the ownership check) and nothing else personal |
+| Criterion                  | Test group                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDOR on every resource     | `IDOR`: images, operations, experiments, keys, forged cursors, malformed ids, cached views, revealed messages, and a 401 on every protected route                                                                                                                                                             |
+| Upload abuse               | `upload abuse`: non-image types, polyglot tails, headers that lie about their size (PNG, JPEG, WebP) and a genuine over-cap PNG, each refused as `invalid_image` by the pixel cap, 10 MiB and body caps, bad multipart, hostile file names                                                                    |
+| Token tampering            | `token tampering`: edited payload or signature, `alg` none and others, wrong secret, raw secret as key, expiry, wrong claim types, refresh token misuse, cookie attributes, no internals in a 500                                                                                                             |
+| CSRF                       | `CSRF`: every state-changing route against eleven wrong or missing Origins, with proof that nothing changed                                                                                                                                                                                                   |
+| Rate limits trigger        | `rate limits trigger`: register, login (IP and per e-mail), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                                                                                                                                     |
+| Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                                                                                                                                   |
+| Reuse revokes access       | `refresh token reuse revokes access tokens`: every access token of the user (also from other sessions) is refused on every route after reuse, other users are not, the marker holds an id and a second with a TTL, and with the store down the refresh tokens are still revoked while access tokens fail open |
+| Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                                                                                                                                        |
+| Redis keys                 | `Redis holds hashes and ids only`: a full session, then every key checked against the allowed shapes, and no value holds an e-mail, an IP or a password. The cached `op:{id}:view` holds the owner's user id on purpose (it answers the ownership check) and nothing else personal                            |
 
 ## Findings
 
@@ -27,6 +28,12 @@ Fixed in this change:
   them on responses proxied through its rewrites (`/api/*`, `/storage/*`), so the API sets `nosniff` on every
   JSON response and `infra/Caddyfile` sets all three on every response, storage images included. The tests
   check the Next config, the API header and the Caddyfile text; none of them runs Caddy or Next end to end.
+- **Refresh token reuse did not cut off the access tokens already issued** (#96). All sessions were revoked, but
+  each access token lived out its 15 minutes. Now reuse also writes `auth:revoked-before:{userId}` (the epoch
+  second, TTL = the access token lifetime) and `authenticate` refuses every token of that user with `iat` at or
+  before it, so a user's other sessions and a token issued in the same second are cut off too. With Redis down the
+  marker cannot be written or read, so the old behaviour remains (ADR 0003): the refresh tokens are still revoked
+  in Postgres, the access tokens live out their 15 minutes.
 - **Presigned URLs could be cached.** `GET /images/:id` now sends `Cache-Control: no-store`, as
   `GET /experiments/:id` already did.
 
@@ -34,8 +41,6 @@ Not fixed here (accepted by an ADR or left for a later ticket):
 
 - **Redis outage fails open.** The denylist check and the rate limiters let requests through while Redis is
   down (ADR 0003): a logged-out access token works until it expires (15 minutes) and limits do not apply.
-- **Refresh token reuse does not cut off the access tokens already issued.** All sessions are revoked, but each
-  access token lives out its 15 minutes.
 - **The user's stego key sits in Redis in plain base64url** under `op:{id}:key` for up to 15 minutes while a keyed
   operation waits for the worker (ADR 10). Production Redis needs a password, a private network and TLS.
 - **Production headers.** `infra/Caddyfile.prod` sends HSTS and a Content-Security-Policy on every response

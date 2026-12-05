@@ -79,6 +79,7 @@ export function createServer({
     kv,
     accessTokens: createAccessTokens({ secret: jwtSecret, ttlSeconds: ACCESS_TTL_SECONDS }),
     refreshTtlMs: REFRESH_TTL_MS,
+    accessTtlMs: ACCESS_TTL_SECONDS * 1000,
   });
 
   const requireUser = createRequireUser(auth);
