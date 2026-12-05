@@ -3,13 +3,13 @@
 #   docker build -f infra/Dockerfile.web --build-arg STORAGE_URL=https://<account>.r2.cloudflarestorage.com -t stego-web .
 #
 # Next resolves its rewrites (/api and /storage) at build time, so API_URL and STORAGE_URL are build arguments.
+# Base images are pinned by digest (the tag is in the comment above each FROM); Dependabot bumps both.
 
-ARG BUN_VERSION=1.4.4
-ARG NODE_VERSION=24
+# oven/bun:1.4.4
+FROM oven/bun@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
 
-FROM oven/bun:${BUN_VERSION} AS bun
-
-FROM node:${NODE_VERSION}-bookworm-slim AS build
+# node:24-bookworm-slim
+FROM node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src
 ENV HUSKY=0 NEXT_TELEMETRY_DISABLED=1 NEXT_STANDALONE=1
@@ -21,7 +21,8 @@ ENV API_URL=${API_URL} STORAGE_URL=${STORAGE_URL}
 RUN test -n "$STORAGE_URL" || (echo "STORAGE_URL build argument is required" >&2; exit 1)
 RUN bun run build
 
-FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+# node:24-bookworm-slim
+FROM node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=node:node /src/apps/web/.next/standalone ./

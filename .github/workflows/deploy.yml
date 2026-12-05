@@ -7,6 +7,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      rollback_tag:
+        description: "Roll back: image tag (commit SHA) of an earlier release. Leave empty for a normal deploy."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -42,7 +48,7 @@ jobs:
   images:
     name: Image (${{ matrix.name }})
     needs: gate
-    if: github.ref == 'refs/heads/main' && needs.gate.outputs.enabled == 'true'
+    if: github.ref == 'refs/heads/main' && needs.gate.outputs.enabled == 'true' && inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,22 +62,22 @@ jobs:
           - { name: migrate, file: infra/Dockerfile.server, target: migrate }
           - { name: web, file: infra/Dockerfile.web, target: "" }
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Lower-cases the repository name, which GHCR requires.
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository }}-${{ matrix.name }}
           tags: |
             type=sha,format=long,prefix=
             type=raw,value=latest
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ${{ matrix.file }}
@@ -87,7 +93,10 @@ jobs:
   deploy:
     name: Deploy to the VM
     needs: [gate, images]
-    if: github.ref == 'refs/heads/main' && needs.gate.outputs.enabled == 'true'
+    # A rollback skips the image builds, so `images` is skipped rather than successful then.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.gate.outputs.enabled == 'true'
+      && (needs.images.result == 'success' || (inputs.rollback_tag != '' && needs.images.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -95,7 +104,7 @@ jobs:
       packages: read
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Prepare SSH
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -110,10 +119,11 @@ jobs:
           TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
         run: |
           SSH_OPTS=(-i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes)
-          scp "${SSH_OPTS[@]}" infra/compose.prod.yml infra/Caddyfile.prod "$TARGET:/opt/stego/"
+          scp "${SSH_OPTS[@]}" infra/compose.prod.yml infra/Caddyfile.prod infra/rollback.sh "$TARGET:/opt/stego/"
       # The registry token lives only for this job. `up --wait` returns once migrate has exited with 0 and api, web
       # and the rest are healthy, and fails otherwise, so a failed migration or a failed readiness probe fails the job.
       - name: Pull, migrate and restart
+        if: inputs.rollback_tag == ''
         env:
           TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
           REGISTRY_USER: ${{ github.actor }}
@@ -133,5 +143,32 @@ jobs:
           export IMAGE_PREFIX='$prefix' IMAGE_TAG='$IMAGE_TAG'
           docker compose --env-file .env -f compose.prod.yml pull
           docker compose --env-file .env -f compose.prod.yml up -d --remove-orphans --wait --wait-timeout 240
+          docker image prune -f
+          EOF
+      # Manual rollback (workflow_dispatch with rollback_tag): the same gates as a deploy (main, production
+      # environment, secrets), but no build and no migration. infra/rollback.sh pulls the old tag first, so an
+      # unknown tag fails before anything on the VM changes.
+      - name: Roll back to an earlier release
+        if: inputs.rollback_tag != ''
+        env:
+          TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ ! "$ROLLBACK_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::rollback_tag must be a full 40-character commit SHA of an earlier release"
+            exit 1
+          fi
+          prefix="ghcr.io/${REPOSITORY,,}"
+          SSH_OPTS=(-i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes)
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | ssh "${SSH_OPTS[@]}" "$TARGET" \
+            "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
+          ssh "${SSH_OPTS[@]}" "$TARGET" bash -s <<EOF
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          IMAGE_PREFIX='$prefix' /opt/stego/rollback.sh '$ROLLBACK_TAG'
           docker image prune -f
           EOF
