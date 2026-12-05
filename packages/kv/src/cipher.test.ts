@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createHandoffCipher, isHandoffKey } from "./cipher.ts";
 
-const keyA = Buffer.alloc(32, 1).toString("base64");
-const keyB = Buffer.alloc(32, 2).toString("base64");
+const keyA = Buffer.from(Uint8Array.from({ length: 32 }, (_, i) => i + 1)).toString("base64");
+const keyB = Buffer.from(Uint8Array.from({ length: 32 }, (_, i) => i + 100)).toString("base64");
 
 describe("handoff cipher", () => {
   test("round-trips text, including non-ASCII and empty", async () => {
@@ -60,6 +60,8 @@ describe("handoff cipher", () => {
       Buffer.alloc(31).toString("base64"),
       Buffer.alloc(33).toString("base64"),
       `${keyA}x`,
+      Buffer.alloc(32, 1).toString("base64"),
+      Buffer.alloc(32).toString("base64"),
     ]) {
       expect(isHandoffKey(bad)).toBe(false);
     }

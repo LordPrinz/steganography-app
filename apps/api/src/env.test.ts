@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { TEST_HANDOFF_ENCRYPTION_KEY } from "@stego/kv/testing";
 import { Env } from "./env.ts";
 
 const valid = {
@@ -9,7 +10,7 @@ const valid = {
   S3_ACCESS_KEY_ID: "k",
   S3_SECRET_ACCESS_KEY: "s",
   REDIS_URL: "redis://localhost:6379/0",
-  HANDOFF_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+  HANDOFF_ENCRYPTION_KEY: TEST_HANDOFF_ENCRYPTION_KEY,
 };
 
 describe("env", () => {

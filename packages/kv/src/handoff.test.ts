@@ -155,8 +155,61 @@ describe("message handoff", () => {
     await createTestMessageHandoff(kv).putKey("op1", new Uint8Array(32).fill(9));
     const other = createMessageHandoff(
       kv,
-      createHandoffCipher(Buffer.alloc(32, 7).toString("base64")),
+      createHandoffCipher(
+        Buffer.from(Uint8Array.from({ length: 32 }, (_, i) => i + 7)).toString("base64"),
+      ),
     );
     expect(await other.getKey("op1")).toBeNull();
+  });
+
+  describe("unreadable values", () => {
+    const setup = () => {
+      let now = 0;
+      const lines: string[] = [];
+      const kv = createMemoryStore();
+      const handoff = createMessageHandoff(kv, cipher, {
+        now: () => now,
+        warn: (line) => lines.push(line),
+      });
+      return { kv, handoff, lines, advance: (ms: number) => (now += ms) };
+    };
+
+    test("a value sealed under another key warns once per kind and window, naming only the kind", async () => {
+      const { kv, handoff, lines, advance } = setup();
+      const other = createHandoffCipher(
+        Buffer.from(Uint8Array.from({ length: 32 }, (_, i) => i + 7)).toString("base64"),
+      );
+      await createMessageHandoff(kv, other).putMessages("op-secret-id", ["hidden text"]);
+      expect(await handoff.getMessages("op-secret-id")).toBeNull();
+      expect(await handoff.getMessages("op-secret-id")).toBeNull();
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0] as string)).toMatchObject({ kind: "message", suppressed: 0 });
+      expect(lines[0]).not.toContain("op-secret-id");
+      expect(lines[0]).not.toContain("op:");
+      expect(lines[0]).not.toContain("hidden text");
+      advance(60_000);
+      await handoff.getMessages("op-secret-id");
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[1] as string)).toMatchObject({ kind: "message", suppressed: 1 });
+    });
+
+    test("a plaintext value left by an older deploy warns for each field kind", async () => {
+      const { kv, handoff, lines } = setup();
+      await kv.set("op:op1:message", JSON.stringify(["old"]), 1_000);
+      await kv.set("op:op1:key", Buffer.alloc(32, 3).toString("base64url"), 1_000);
+      await kv.set("op:op1:revealed", JSON.stringify({ lsb: "old" }), 1_000);
+      expect(await handoff.getMessages("op1")).toBeNull();
+      expect(await handoff.getKey("op1")).toBeNull();
+      expect(await handoff.getRevealed("op1")).toBeNull();
+      expect(lines.map((line) => JSON.parse(line).kind)).toEqual(["message", "key", "revealed"]);
+    });
+
+    test("an absent value does not warn", async () => {
+      const { handoff, lines } = setup();
+      expect(await handoff.getMessages("none")).toBeNull();
+      expect(await handoff.getKey("none")).toBeNull();
+      expect(await handoff.getRevealed("none")).toBeNull();
+      expect(lines).toEqual([]);
+    });
   });
 });

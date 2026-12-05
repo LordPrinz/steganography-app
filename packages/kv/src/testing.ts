@@ -3,7 +3,9 @@ import { createMessageHandoff, type MessageHandoff } from "./handoff.ts";
 import type { KeyValueStore } from "./store.ts";
 
 /** A fixed key for tests only; never a deployment value. */
-export const TEST_HANDOFF_ENCRYPTION_KEY = Buffer.alloc(32, 0x5a).toString("base64");
+export const TEST_HANDOFF_ENCRYPTION_KEY = Buffer.from(
+  Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + 0x5a) & 0xff),
+).toString("base64");
 
 export const testHandoffCipher = (): HandoffCipher =>
   createHandoffCipher(TEST_HANDOFF_ENCRYPTION_KEY);

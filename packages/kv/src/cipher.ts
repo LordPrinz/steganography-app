@@ -13,10 +13,17 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-/** True for the strict base64 encoding of exactly 32 bytes, e.g. the output of `openssl rand -base64 32`. */
+/**
+ * True for the strict base64 encoding of exactly 32 bytes, e.g. the output of `openssl rand -base64 32`.
+ * A key of 32 identical bytes (all zeros, a repeated character) is a placeholder, not a key, and is refused.
+ */
 export function isHandoffKey(value: string): boolean {
   const bytes = Buffer.from(value, "base64");
-  return bytes.length === KEY_BYTES && bytes.toString("base64") === value;
+  return (
+    bytes.length === KEY_BYTES &&
+    bytes.toString("base64") === value &&
+    bytes.some((byte) => byte !== bytes[0])
+  );
 }
 
 export const HANDOFF_KEY_MESSAGE =
