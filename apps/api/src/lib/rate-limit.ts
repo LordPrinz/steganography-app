@@ -1,4 +1,5 @@
 import { assertTtl, type KeyValueStore } from "@stego/kv";
+import { type DegradationLog, degradationLog } from "./degradation.ts";
 import { HttpError } from "./http.ts";
 
 export interface RateLimitOptions {
@@ -72,13 +73,16 @@ export function createRateLimiter(
 }
 
 /** Throws a 429 with `Retry-After` when over the limit. While the store is down, requests pass. */
-export async function enforce(check: () => Promise<RateLimitResult>): Promise<void> {
+export async function enforce(
+  check: () => Promise<RateLimitResult>,
+  degraded: DegradationLog = degradationLog,
+): Promise<void> {
   let result: RateLimitResult;
   try {
     result = await check();
-  } catch (error) {
+  } catch {
     // ADR 0003: counters live in Redis. While it is down, requests pass rather than locking everyone out.
-    console.error("Rate limiter unavailable; letting the request through", error);
+    degraded.report("rate-limit");
     return;
   }
   if (!result.allowed) {

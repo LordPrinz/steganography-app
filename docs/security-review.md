@@ -39,8 +39,10 @@ Fixed in this change:
 
 Not fixed here (accepted by an ADR or left for a later ticket):
 
-- **Redis outage fails open.** The denylist check and the rate limiters let requests through while Redis is
-  down (ADR 0003): a logged-out access token works until it expires (15 minutes) and limits do not apply.
+- **Redis outage fails open.** Resolved by decision (#95, ADR 0003): the denylist check and the rate limiters
+  keep failing open while Redis is down, so a logged-out access token works until it expires (15 minutes) and
+  limits do not apply. Refresh tokens stay revoked in Postgres, and each fail-open path logs one throttled
+  warning per kind (once a minute, no user data). Fail-closed was considered and rejected.
 - **The user's stego key sits in Redis in plain base64url** under `op:{id}:key` for up to 15 minutes while a keyed
   operation waits for the worker (ADR 10). Production Redis needs a password, a private network and TLS.
 - **Production headers.** `infra/Caddyfile.prod` sends HSTS and a Content-Security-Policy on every response

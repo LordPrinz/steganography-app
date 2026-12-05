@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryRefreshTokenRepository, createMemoryUserRepository } from "@stego/db/testing";
 import { createMemoryStore } from "@stego/kv";
+import { createDegradationLog } from "../../lib/degradation.ts";
 import { createAuthService } from "./service.ts";
 import { createAccessTokens } from "./tokens.ts";
 
@@ -44,5 +45,64 @@ describe("access tokens after refresh token reuse", () => {
     expect(await auth.authenticate(before)).toBeNull();
     expect(await auth.authenticate(at)).toBeNull();
     expect((await auth.authenticate(after))?.id).toBe(userId);
+  });
+});
+
+describe("refresh tokens while Redis is down (ADR 0003)", () => {
+  const down = async () => {
+    throw new Error("redis down");
+  };
+
+  function setup(lines: string[]) {
+    const clock = MARKER * 1000;
+    const accessTokens = createAccessTokens({
+      secret,
+      ttlSeconds: ACCESS_TTL_SECONDS,
+      now: () => clock,
+    });
+    const auth = createAuthService({
+      users: createMemoryUserRepository(),
+      refreshTokens: createMemoryRefreshTokenRepository({ reuseGraceMs: 0 }),
+      kv: { get: down, set: down },
+      accessTokens,
+      refreshTtlMs: 7 * 24 * 3_600_000,
+      accessTtlMs: ACCESS_TTL_SECONDS * 1000,
+      now: () => clock,
+      degraded: createDegradationLog({ now: () => clock, warn: (line) => lines.push(line) }),
+    });
+    return auth;
+  }
+
+  test("logout still revokes the refresh token in Postgres, and the outage is logged once", async () => {
+    const lines: string[] = [];
+    const auth = setup(lines);
+    await auth.register("ann@example.com", "correct horse battery");
+    const session = await auth.login("ann@example.com", "correct horse battery");
+    if (!session) throw new Error("login failed");
+
+    await auth.logout({
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+    });
+
+    expect((await auth.refresh(session.refreshToken)).status).toBe("invalid");
+    // The access token fails open, which is the accepted trade-off; each failure kind logs once.
+    expect((await auth.authenticate(session.accessToken))?.email).toBe("ann@example.com");
+    expect(lines.map((l) => JSON.parse(l).kind)).toEqual(["denylist"]);
+    expect(lines.join("")).not.toContain("ann@example.com");
+  });
+
+  test("refresh token reuse still revokes the whole family without Redis", async () => {
+    const lines: string[] = [];
+    const auth = setup(lines);
+    await auth.register("ann@example.com", "correct horse battery");
+    const first = await auth.login("ann@example.com", "correct horse battery");
+    if (!first) throw new Error("login failed");
+
+    const rotated = await auth.refresh(first.refreshToken);
+    if (rotated.status !== "ok") throw new Error("rotation failed");
+    expect((await auth.refresh(first.refreshToken)).status).toBe("invalid");
+    expect((await auth.refresh(rotated.session.refreshToken)).status).toBe("invalid");
+    expect(lines.map((l) => JSON.parse(l).kind)).toContain("revoked-before");
   });
 });

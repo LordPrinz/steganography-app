@@ -2,6 +2,7 @@ import { type AuthResponse, type AuthUser, LoginRequest, RegisterRequest } from 
 import type { KeyValueStore } from "@stego/kv";
 import type { BunRequest, CookieInit, Server } from "bun";
 import { clientIp, ipBucket } from "../../lib/client-ip.ts";
+import { degradationLog } from "../../lib/degradation.ts";
 import { API_PREFIX, errorResponse, HttpError, json, parseBody } from "../../lib/http.ts";
 import {
   createRateLimiter,
@@ -134,13 +135,13 @@ export function authRoutes({
 
         const session = await auth.login(email, password);
         if (!session) {
-          await limiters.loginFailures.hit(failureKey).catch((error) => {
-            console.error("Rate limiter unavailable; login failure not counted", error);
+          await limiters.loginFailures.hit(failureKey).catch(() => {
+            degradationLog.report("rate-limit");
           });
           throw new HttpError(401, "invalid_credentials", "Invalid e-mail or password");
         }
-        await kv.set(knownKey(email, from), "1", KNOWN_CLIENT_TTL_MS).catch((error) => {
-          console.error("Store unavailable; known client not remembered", error);
+        await kv.set(knownKey(email, from), "1", KNOWN_CLIENT_TTL_MS).catch(() => {
+          degradationLog.report("rate-limit");
         });
         return setSession(req, session);
       },
