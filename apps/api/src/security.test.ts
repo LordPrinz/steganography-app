@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { hkdfSync } from "node:crypto";
+import zlib from "node:zlib";
 import { ApiError, AuthResponse, OperationAccepted } from "@stego/contracts";
 import {
   createImageRepository,
@@ -374,13 +376,35 @@ describe("upload abuse", () => {
     ]);
   }
 
-  /** A real JPEG with its start-of-frame dimensions rewritten to 65535 x 65535. */
+  /** A genuine, highly compressed PNG of `side` x `side` zero pixels: valid, under the byte limits, over the pixel cap. */
+  async function hugePng(side: number) {
+    const ihdr = new Uint8Array(13);
+    const view = new DataView(ihdr.buffer);
+    view.setUint32(0, side);
+    view.setUint32(4, side);
+    ihdr.set([8, 6], 8);
+    // Deflate one row at a time: a single 256 MiB buffer is not needed.
+    const row = Buffer.alloc(1 + side * 4);
+    const deflate = zlib.createDeflate({ level: 9 });
+    const parts: Buffer[] = [];
+    deflate.on("data", (part: Buffer) => parts.push(part));
+    for (let y = 0; y < side; y++) deflate.write(row);
+    await new Promise((resolve) => deflate.end(resolve));
+    return Buffer.concat([
+      PNG_SIGNATURE,
+      chunk("IHDR", ihdr),
+      chunk("IDAT", new Uint8Array(Buffer.concat(parts))),
+      chunk("IEND", new Uint8Array()),
+    ]);
+  }
+
+  /** A real JPEG with its start-of-frame dimensions rewritten to 16000 x 16000 (256 million pixels). */
   async function lyingJpeg() {
     const bytes = Buffer.from(await new Bun.Image(await encodePng(pixels(16, 16))).jpeg().bytes());
     for (let i = 0; i < bytes.length - 9; i++) {
       if (bytes[i] === 0xff && (bytes[i + 1] === 0xc0 || bytes[i + 1] === 0xc2)) {
-        bytes.writeUInt16BE(0xffff, i + 5);
-        bytes.writeUInt16BE(0xffff, i + 7);
+        bytes.writeUInt16BE(16000, i + 5);
+        bytes.writeUInt16BE(16000, i + 7);
         return bytes;
       }
     }
@@ -441,7 +465,8 @@ describe("upload abuse", () => {
   test.each([
     ["PNG header claiming 2^31 x 2^31", () => lyingPng(0x7fffffff, 0x7fffffff)],
     ["PNG header claiming 60000 x 60000", () => lyingPng(60000, 60000)],
-    ["JPEG frame claiming 65535 x 65535", lyingJpeg],
+    ["JPEG frame claiming 16000 x 16000", lyingJpeg],
+    ["a valid, highly compressed 8192 x 8192 PNG", () => hugePng(8192)],
     ["WebP frame claiming 16383 x 16383", lyingWebp],
   ])("refuses a decompression bomb: %s", async (_what, make) => {
     const { server, ann } = await upload();
@@ -449,7 +474,9 @@ describe("upload abuse", () => {
     expect(bomb.byteLength).toBeLessThan(1024 * 1024);
     const started = performance.now();
     const res = await ann.upload(bomb);
-    expect([400, 415]).toContain(res.status);
+    // The size control rejects it, not the decoder's format check.
+    expect(res.status).toBe(400);
+    expect(await errorCode(res)).toBe("invalid_image");
     // Refused from the header, not after allocating gigabytes.
     expect(performance.now() - started).toBeLessThan(3_000);
     // And the API still serves everyone afterwards.
@@ -575,8 +602,25 @@ describe("token tampering", () => {
     }
   });
 
+  /** A token carrying a valid signature made with the real HKDF-derived key, so only its content can fail. */
+  const signed = (header: string, payload: string) => {
+    const key = new Uint8Array(hkdfSync("sha256", TEST_JWT_SECRET, "", "access-token", 32));
+    const input = `${header}.${payload}`;
+    return `${input}.${b64(new Bun.CryptoHasher("sha256", key).update(input).digest() as Buffer)}`;
+  };
+
+  test("a correctly signed token is accepted, so the signed forgeries below fail on their content", async () => {
+    const { header, payload, me } = await victim();
+    expect((await me(signed(header, payload))).status).toBe(200);
+  });
+
   test("alg none, other algorithms and a missing signature are refused", async () => {
     const { payload, claims, me } = await victim();
+    // Signed with the real key: only the header is wrong.
+    for (const alg of ["HS512", "none"]) {
+      const header = b64(JSON.stringify({ alg, typ: "JWT" }));
+      expect((await me(signed(header, payload))).status).toBe(401);
+    }
     for (const alg of ["none", "None", "NONE", "HS512", "RS256", "ES256"]) {
       const header = b64(JSON.stringify({ alg, typ: "JWT" }));
       expect((await me(`${header}.${payload}.`)).status).toBe(401);
@@ -602,21 +646,24 @@ describe("token tampering", () => {
     expect((await me(`${header}.${payload}.${b64(mac)}`)).status).toBe(401);
   });
 
-  test("an expired token, a token from the future and claims of the wrong type are refused", async () => {
-    const { claims, me } = await victim();
+  test("an expired token and validly signed claims of the wrong type are refused", async () => {
+    const { header, claims, me } = await victim();
     const at = (ms: number) =>
       createAccessTokens({ secret: TEST_JWT_SECRET, ttlSeconds: 900, now: () => ms });
     expect((await me(at(Date.now() - 16 * 60_000).sign(claims.sub).token)).status).toBe(401);
-    const forged = (claimsText: string) => {
-      const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));
-      const payload = b64(claimsText);
-      return `${header}.${payload}.`;
-    };
-    expect((await me(forged(JSON.stringify({ sub: 1, jti: 2, iat: "x", exp: "y" })))).status).toBe(
-      401,
-    );
-    expect((await me(forged("null"))).status).toBe(401);
-    expect((await me(forged("{"))).status).toBe(401);
+    // A token issued in the future is no problem by itself: only exp counts.
+    expect((await me(at(Date.now() + 60_000).sign(claims.sub).token)).status).toBe(200);
+    const forged = (changes: object) =>
+      signed(header, b64(JSON.stringify({ ...claims, ...changes })));
+    expect((await me(forged({}))).status).toBe(200);
+    expect((await me(forged({ sub: 1 }))).status).toBe(401);
+    expect((await me(forged({ jti: 2 }))).status).toBe(401);
+    expect((await me(forged({ exp: claims.exp + 0.5 }))).status).toBe(401);
+    expect((await me(forged({ iat: "x" }))).status).toBe(401);
+    expect((await me(forged({ exp: "y" }))).status).toBe(401);
+    expect((await me(forged({ exp: Math.floor(Date.now() / 1000) - 1 }))).status).toBe(401);
+    expect((await me(signed(header, b64("null")))).status).toBe(401);
+    expect((await me(signed(header, b64("{")))).status).toBe(401);
   });
 
   test("a validly signed token for a user that does not exist is refused", async () => {
@@ -1026,10 +1073,11 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
   test("every key the API writes in a full session is a hash or an id, and no value is personal data", async () => {
     const { kv, prefix } = make();
     const recorder = recordingStore(kv);
+    const operations = createMemoryOperationRepository();
     const { server } = await boot({
       kv: recorder.store,
       trustedProxies: loopback,
-      operations: createMemoryOperationRepository(),
+      operations,
     });
     const email = `person-${crypto.randomUUID()}@example.com`;
     const password = `pw-${crypto.randomUUID()}`;
@@ -1061,8 +1109,11 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
     await post("/experiments", { mode: "A", imageId: image.id, message: SECRET });
     await createMessageHandoff(recorder.store).putRevealed(encode.id, { lsb: SECRET });
     await post("/auth/refresh", {});
-    await ann.request("GET", `/operations/${encode.id}`);
+    // A finished operation is cached as `op:{id}:view`; reading it is what writes the entry.
+    operations.patch(encode.id, { status: "succeeded" });
+    expect((await ann.request("GET", `/operations/${encode.id}`)).status).toBe(200);
     await post("/auth/logout", {});
+    expect(recorder.keys.has(`op:${encode.id}:view`)).toBe(true);
 
     expect(recorder.keys.size).toBeGreaterThan(5);
     for (const key of recorder.keys) {
@@ -1079,9 +1130,14 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
       }
     }
     // Values: only the handoff keys may carry the message or the stego key; nothing carries who the user is.
+    // The cached view holds the owner's id by design (it answers the ownership check), so that one value is
+    // allowed to hold it; it still holds no e-mail, IP or password.
     for (const { key, value } of recorder.writes) {
-      for (const personal of [email, ip, password, ann.userId]) {
-        expect([key, value.includes(personal)]).toEqual([key, false]);
+      const personal = key.endsWith(":view")
+        ? [email, ip, password]
+        : [email, ip, password, ann.userId];
+      for (const item of personal) {
+        expect([key, value.includes(item)]).toEqual([key, false]);
       }
       if (!/:(message|revealed)$/.test(key))
         expect([key, value.includes(SECRET)]).toEqual([key, false]);
@@ -1278,5 +1334,27 @@ describe.each(kvNamed)("the hidden message after its TTL (%s)", (_name, { name, 
     );
     expect((await ann.request("DELETE", `/operations/${decode.id}`)).status).toBe(204);
     expect(await handoff.getRevealed(decode.id)).toBeNull();
+  });
+});
+
+describe("responses with presigned URLs", () => {
+  test("an image, an experiment and every JSON answer are marked no-store and nosniff where they must be", async () => {
+    const { client } = await boot();
+    const ann = await client("ann@example.com");
+    const image = await ann.uploadMeta(await encodePng(pixels(256, 256)));
+    const experiment = OperationAccepted.parse(
+      await (
+        await ann.postJson("/experiments", { mode: "A", imageId: image.id, message: SECRET })
+      ).json(),
+    );
+    for (const path of [`/images/${image.id}`, `/experiments/${experiment.id}`]) {
+      const res = await ann.request("GET", path);
+      expect([path, res.status]).toEqual([path, 200]);
+      expect([path, res.headers.get("cache-control")]).toEqual([path, "no-store"]);
+      expect([path, res.headers.get("x-content-type-options")]).toEqual([path, "nosniff"]);
+    }
+    const missing = await ann.request("GET", `/images/${crypto.randomUUID()}`);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("x-content-type-options")).toBe("nosniff");
   });
 });

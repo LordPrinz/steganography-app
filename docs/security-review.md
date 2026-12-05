@@ -6,16 +6,16 @@ and on Redis with `TEST_REDIS_URL` (CI sets both). The per-module suites keep th
 
 ## What is covered
 
-| Criterion                  | Test group                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IDOR on every resource     | `IDOR`: images, operations, experiments, keys, forged cursors, malformed ids, cached views, revealed messages, and a 401 on every protected route                                                 |
-| Upload abuse               | `upload abuse`: non-image types, polyglot tails, headers that lie about their size (PNG, JPEG, WebP), 10 MiB and body caps, bad multipart, hostile file names                                     |
-| Token tampering            | `token tampering`: edited payload or signature, `alg` none and others, wrong secret, raw secret as key, expiry, wrong claim types, refresh token misuse, cookie attributes, no internals in a 500 |
-| CSRF                       | `CSRF`: every state-changing route against eleven wrong or missing Origins, with proof that nothing changed                                                                                       |
-| Rate limits trigger        | `rate limits trigger`: register, login (IP and per e-mail), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                         |
-| Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                       |
-| Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                            |
-| Redis keys                 | `Redis holds hashes and ids only`: a full session, then every key checked against the allowed shapes, and no value holds an e-mail, an IP or a password                                           |
+| Criterion                  | Test group                                                                                                                                                                                                                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDOR on every resource     | `IDOR`: images, operations, experiments, keys, forged cursors, malformed ids, cached views, revealed messages, and a 401 on every protected route                                                                                                                                  |
+| Upload abuse               | `upload abuse`: non-image types, polyglot tails, headers that lie about their size (PNG, JPEG, WebP) and a genuine over-cap PNG, each refused as `invalid_image` by the pixel cap, 10 MiB and body caps, bad multipart, hostile file names                                         |
+| Token tampering            | `token tampering`: edited payload or signature, `alg` none and others, wrong secret, raw secret as key, expiry, wrong claim types, refresh token misuse, cookie attributes, no internals in a 500                                                                                  |
+| CSRF                       | `CSRF`: every state-changing route against eleven wrong or missing Origins, with proof that nothing changed                                                                                                                                                                        |
+| Rate limits trigger        | `rate limits trigger`: register, login (IP and per e-mail), refresh, upload, encode, decode, experiment, key verify and change, and the trusted client IP                                                                                                                          |
+| Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                                                                                                        |
+| Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                                                                                                             |
+| Redis keys                 | `Redis holds hashes and ids only`: a full session, then every key checked against the allowed shapes, and no value holds an e-mail, an IP or a password. The cached `op:{id}:view` holds the owner's user id on purpose (it answers the ownership check) and nothing else personal |
 
 ## Findings
 
@@ -23,7 +23,12 @@ Fixed in this change:
 
 - **No browser security headers.** Neither Next nor Caddy sent `X-Content-Type-Options`, `X-Frame-Options` or
   `Referrer-Policy`, so the app could be framed (clickjacking of the key and delete buttons) and a proxied image
-  could be type-sniffed. `apps/web/next.config.ts` now sets them on every path.
+  could be type-sniffed. Now: `apps/web/next.config.ts` sets them on the pages Next serves itself; Next skips
+  them on responses proxied through its rewrites (`/api/*`, `/storage/*`), so the API sets `nosniff` on every
+  JSON response and `infra/Caddyfile` sets all three on every response, storage images included. The tests
+  check the Next config, the API header and the Caddyfile text; none of them runs Caddy or Next end to end.
+- **Presigned URLs could be cached.** `GET /images/:id` now sends `Cache-Control: no-store`, as
+  `GET /experiments/:id` already did.
 
 Not fixed here (accepted by an ADR or left for a later ticket):
 
@@ -37,3 +42,7 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   ST-23). The Next headers above do not replace them.
 - **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
   design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.
+- **Failed logins throttle the account, not only the IP.** The per-e-mail login limit lets anyone lock a known
+  user out of signing in for the length of the window by sending bad passwords. Accepted for now: it stops
+  guessing against one account from many IPs. A fix needs a different design (for example a proof of work or
+  a per-device delay) and is left for a later ticket.
