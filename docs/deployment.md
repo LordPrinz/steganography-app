@@ -17,7 +17,14 @@ How the production stack is set up and released. The decision and its trade-offs
 1. VM with Docker and the Compose plugin; the firewall allows 22, 80 and 443 only. DNS for the site name points to it.
 2. Create `/opt/stego` owned by the deploy user, and `/opt/stego/.env` with mode 600. Start from
    [`infra/production.env.example`](../infra/production.env.example) and fill in the real values there, never in git.
-3. Create the managed Postgres, Redis and R2 bucket, and put their connection data into that file.
+3. Create the managed Postgres, Redis and R2 bucket, and put their connection data into that file. Also generate
+   `HANDOFF_ENCRYPTION_KEY` with `openssl rand -base64 32` and put it there. The API and the worker encrypt the stego
+   key and hidden messages in Redis with it and refuse to start without it. Changing it fails the operations in
+   flight.
+   Both services must read the same value, and it must already be in `/opt/stego/.env` before the first deploy
+   that includes this change; without it the new containers refuse to start. Values written before the change are
+   plaintext and read as absent, so operations in flight during that deploy fail, and each service logs one
+   `handoff_unreadable` warning per field kind and minute.
 4. Make a deploy key (`ssh-keygen -t ed25519`), add the public half to the deploy user's `authorized_keys`, and
    collect the host key with `ssh-keyscan -t ed25519 <host>`.
 5. Add the GitHub settings below. Until all of them exist, `deploy.yml` skips itself.

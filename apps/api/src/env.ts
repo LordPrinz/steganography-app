@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { HANDOFF_KEY_MESSAGE, isHandoffKey } from "@stego/kv";
 import { z } from "zod";
 import { normalizeIp } from "./lib/client-ip.ts";
 
@@ -33,6 +34,8 @@ export const Env = z.object({
   S3_ACCESS_KEY_ID: z.string().min(1),
   S3_SECRET_ACCESS_KEY: z.string().min(1),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  // Seals the stego key and messages in Redis; the API and the worker must share it.
+  HANDOFF_ENCRYPTION_KEY: z.string().refine(isHandoffKey, HANDOFF_KEY_MESSAGE),
 });
 export type Env = z.infer<typeof Env>;
 

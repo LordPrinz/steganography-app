@@ -46,7 +46,7 @@ Requirements: Bun ≥ 1.4.4, Docker, a C compiler (Xcode command line tools, gcc
 
 ```bash
 bun install            # also installs the git hooks and builds the C kernels
-cp .env.example .env   # then set JWT_SECRET: openssl rand -base64 48
+cp .env.example .env   # then set JWT_SECRET (openssl rand -base64 48) and HANDOFF_ENCRYPTION_KEY (openssl rand -base64 32)
 bun run infra:up       # Postgres :5432, Redis :6379, RustFS S3 :9000 (console :9001/rustfs/console/), Caddy :8080
 bun run db:migrate
 bun run dev            # api :4000, worker, web :3000

@@ -1,12 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createJobQueue } from "@stego/db";
 import { createTestDatabase } from "@stego/db/testing";
-import {
-  createMemoryStore,
-  createMessageHandoff,
-  createRedisWakePublisher,
-  createRedisWakeSource,
-} from "@stego/kv";
+import { createMemoryStore, createRedisWakePublisher, createRedisWakeSource } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import { RedisClient, type SQL } from "bun";
 import { createWorker } from "./worker.ts";
 
@@ -43,7 +39,7 @@ describe.skipIf(!sql || !redisUrl)("worker wake-up over Redis", () => {
     const claimed = Promise.withResolvers<void>();
     const worker = createWorker({
       queue: createJobQueue(db),
-      handoff: createMessageHandoff(createMemoryStore()),
+      handoff: createTestMessageHandoff(createMemoryStore()),
       log: { error: () => {} },
       pollIntervalMs: 60_000,
       handlers: { encode: async () => void claimed.resolve() },
@@ -84,7 +80,7 @@ describe.skipIf(!sql)("worker without Redis", () => {
     const claimed = Promise.withResolvers<void>();
     const worker = createWorker({
       queue: createJobQueue(db),
-      handoff: createMessageHandoff(createMemoryStore()),
+      handoff: createTestMessageHandoff(createMemoryStore()),
       log: { error: () => {} },
       pollIntervalMs: 50,
       handlers: { encode: async () => void claimed.resolve() },

@@ -1,11 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
 import { type ClaimedJob, JobError, type JobQueue, type OperationType } from "@stego/db";
-import { createMemoryStore, createMessageHandoff } from "@stego/kv";
+import { createMemoryStore } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import type { JobHandler } from "./handlers.ts";
 import { createWorker } from "./worker.ts";
 
 const silent = { error: () => {} };
-const handoff = createMessageHandoff(createMemoryStore());
+const handoff = createTestMessageHandoff(createMemoryStore());
 
 function fakeJob(id: string, type: OperationType = "encode"): ClaimedJob {
   return {
@@ -441,7 +442,7 @@ describe("worker", () => {
       const store = options.store ?? createMemoryStore();
       const worker = createWorker({
         queue: options.queue,
-        handoff: createMessageHandoff(store),
+        handoff: createTestMessageHandoff(store),
         log: options.log ?? silent,
         pollIntervalMs: 1,
         handlers: {
@@ -456,7 +457,7 @@ describe("worker", () => {
 
     test("the handler reads the message and it is deleted once the job succeeds", async () => {
       const store = createMemoryStore();
-      await store.set("op:op-a:message", '["hello"]', 60_000);
+      await createTestMessageHandoff(store).putMessages("op-a", ["hello"], 60_000);
       let seen: string[] | undefined;
       const queue = fakeQueue([fakeJob("a")]);
       const { done } = run({
@@ -464,7 +465,7 @@ describe("worker", () => {
         store,
         handler: async (_job, context) => {
           seen = await context.messages();
-          expect(await store.get("op:op-a:message")).toBe('["hello"]');
+          expect(await store.get("op:op-a:message")).not.toBeNull();
           return { ok: true };
         },
       });
@@ -487,14 +488,14 @@ describe("worker", () => {
 
     test("a retryable failure keeps the message, the last attempt deletes it", async () => {
       const store = createMemoryStore();
-      await store.set("op:op-a:message", '["hello"]', 60_000);
+      await createTestMessageHandoff(store).putMessages("op-a", ["hello"], 60_000);
       const failing: JobHandler = async () => {
         throw new Error("transient");
       };
 
       const first = fakeQueue([fakeJob("a")]);
       await run({ queue: first, store, handler: failing }).done;
-      expect(await store.get("op:op-a:message")).toBe('["hello"]');
+      expect(await store.get("op:op-a:message")).not.toBeNull();
 
       const last = fakeQueue([{ ...fakeJob("a"), attempts: 3 }]);
       await run({ queue: last, store, handler: failing }).done;
@@ -503,8 +504,8 @@ describe("worker", () => {
 
     test("the key is dropped from Redis with the message when the job fails for good", async () => {
       const store = createMemoryStore();
-      await createMessageHandoff(store).putKey("op-a", new Uint8Array(32).fill(7), 60_000);
-      await store.set("op:op-a:message", '["hello"]', 60_000);
+      await createTestMessageHandoff(store).putKey("op-a", new Uint8Array(32).fill(7), 60_000);
+      await createTestMessageHandoff(store).putMessages("op-a", ["hello"], 60_000);
       const queue = fakeQueue([fakeJob("a")]);
       await run({
         queue,
@@ -519,7 +520,7 @@ describe("worker", () => {
 
     test("the key survives a retryable failure and goes with the last attempt", async () => {
       const store = createMemoryStore();
-      await createMessageHandoff(store).putKey("op-a", new Uint8Array(32).fill(7), 60_000);
+      await createTestMessageHandoff(store).putKey("op-a", new Uint8Array(32).fill(7), 60_000);
       const failing: JobHandler = async () => {
         throw new Error("transient");
       };
@@ -532,11 +533,11 @@ describe("worker", () => {
 
     test("a job that lost its lease leaves the message to the new owner", async () => {
       const store = createMemoryStore();
-      await store.set("op:op-a:message", '["hello"]', 60_000);
+      await createTestMessageHandoff(store).putMessages("op-a", ["hello"], 60_000);
       const queue = fakeQueue([fakeJob("a")]);
       queue.complete.mockImplementation(async () => false);
       await run({ queue, store, handler: async () => null }).done;
-      expect(await store.get("op:op-a:message")).toBe('["hello"]');
+      expect(await store.get("op:op-a:message")).not.toBeNull();
     });
 
     test("reveal stores the decoded message under op:{id}:revealed", async () => {
@@ -549,9 +550,10 @@ describe("worker", () => {
         },
       });
       await done;
-      expect(JSON.parse((await store.get("op:op-a:revealed")) as string)).toEqual({
+      expect(await createTestMessageHandoff(store).getRevealed("op-a")).toEqual({
         lsb: "decoded",
       });
+      expect(await store.get("op:op-a:revealed")).not.toContain("decoded");
     });
 
     test("a failing delete is logged and does not fail the job", async () => {

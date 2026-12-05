@@ -8,6 +8,7 @@ import type {
 import {
   createMessageHandoff,
   createProgressStore,
+  type HandoffCipher,
   type KeyValueStore,
   type WakePublisher,
 } from "@stego/kv";
@@ -47,6 +48,8 @@ export interface ServerDeps {
   refreshTokens: RefreshTokenRepository;
   userKeys: UserKeyRepository;
   jwtSecret: string;
+  /** Seals the stego key and messages handed to the worker through Redis. */
+  handoffCipher: HandoffCipher;
   /** The web app's origin: the only one allowed to make state-changing requests. */
   appOrigin: string;
   /** Peers allowed to set X-Client-IP (see lib/client-ip.ts). */
@@ -71,6 +74,7 @@ export function createServer({
   refreshTokens,
   userKeys,
   jwtSecret,
+  handoffCipher,
   appOrigin,
   trustedProxies,
   decodeLimit = createConcurrencyLimit(DECODE_SLOTS),
@@ -101,7 +105,7 @@ export function createServer({
     operations,
     images,
     imageUrls: imageService,
-    handoff: createMessageHandoff(kv),
+    handoff: createMessageHandoff(kv, handoffCipher),
     keys: keyService,
     wake,
     kv,

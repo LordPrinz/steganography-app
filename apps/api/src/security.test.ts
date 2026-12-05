@@ -18,12 +18,12 @@ import {
 import { encodePng } from "@stego/image-io";
 import {
   createMemoryStore,
-  createMessageHandoff,
   createRedisStore,
   type KeyValueStore,
   MESSAGE_TTL_MS,
   REVEALED_TTL_MS,
 } from "@stego/kv";
+import { createTestMessageHandoff } from "@stego/kv/testing";
 import { createMemoryObjectStore } from "@stego/storage";
 import { RedisClient } from "bun";
 import { createServer, type ServerDeps } from "./app.ts";
@@ -277,7 +277,7 @@ describe.each(dbBackends)("IDOR (%s)", (_name, backend) => {
   test("a revealed message is handed to its owner only, even when the id leaks", async () => {
     const { deps, ann, bob, decode } = await world();
     const repo = deps.operations as MemoryOperationRepository;
-    await createMessageHandoff(deps.kv).putRevealed(decode.id, { lsb: SECRET });
+    await createTestMessageHandoff(deps.kv).putRevealed(decode.id, { lsb: SECRET });
     if ("patch" in repo) repo.patch(decode.id, { status: "succeeded" });
     expect((await bob.request("GET", `/operations/${decode.id}`)).status).toBe(404);
     expect((await ann.request("GET", `/operations/${decode.id}`)).status).toBe(200);
@@ -1373,7 +1373,7 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
     );
     await post("/operations/decode", { imageId: image.id, method: "auto", key: issued.key });
     await post("/experiments", { mode: "A", imageId: image.id, message: SECRET });
-    await createMessageHandoff(recorder.store).putRevealed(encode.id, { lsb: SECRET });
+    await createTestMessageHandoff(recorder.store).putRevealed(encode.id, { lsb: SECRET });
     await post("/auth/refresh", {});
     // A finished operation is cached as `op:{id}:view`; reading it is what writes the entry.
     operations.patch(encode.id, { status: "succeeded" });
@@ -1395,7 +1395,7 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
         expect(key).not.toContain(personal);
       }
     }
-    // Values: only the handoff keys may carry the message or the stego key; nothing carries who the user is.
+    // Values: the handoff keys carry the message and the stego key only sealed (#97); nothing carries who the user is.
     // The cached view holds the owner's id by design (it answers the ownership check), so that one value is
     // allowed to hold it; it still holds no e-mail, IP or password.
     for (const { key, value } of recorder.writes) {
@@ -1405,10 +1405,10 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
       for (const item of personal) {
         expect([key, value.includes(item)]).toEqual([key, false]);
       }
-      if (!/:(message|revealed)$/.test(key))
-        expect([key, value.includes(SECRET)]).toEqual([key, false]);
-      if (!key.endsWith(":key"))
-        expect([key, value.includes(issued.key.slice(3))]).toEqual([key, false]);
+      expect([key, value.includes(SECRET)]).toEqual([key, false]);
+      expect([key, value.includes(issued.key.slice(3))]).toEqual([key, false]);
+      if (/:(message|key|revealed)$/.test(key))
+        expect([key, /^[A-Za-z0-9_-]{44,}$/.test(value)]).toEqual([key, true]);
     }
 
     if (redis && prefix) {
@@ -1487,7 +1487,7 @@ describe.each(kvNamed)("the hidden message after its TTL (%s)", (_name, { name, 
     startCapture();
     const ann = await client("ann@example.com");
     const image = await ann.uploadMeta(await encodePng(pixels(256, 256)));
-    const handoff = createMessageHandoff(recorder.store);
+    const handoff = createTestMessageHandoff(recorder.store);
 
     const encode = OperationAccepted.parse(
       await (
@@ -1530,7 +1530,9 @@ describe.each(kvNamed)("the hidden message after its TTL (%s)", (_name, { name, 
     }
 
     // Every write of the message carried a TTL no longer than the documented one.
-    const secretWrites = recorder.writes.filter(({ value }) => hasSecret(value));
+    // The values are sealed (#97): no write carries the message in the clear, in any encoding.
+    for (const { value } of recorder.writes) expect(hasSecret(value)).toBe(false);
+    const secretWrites = recorder.writes.filter(({ key }) => /:(message|revealed)$/.test(key));
     expect(secretWrites.map(({ key }) => key.replace(/^op:[^:]+:/, "")).sort()).toEqual(
       ["message", "message", "revealed"].sort(),
     );
@@ -1593,7 +1595,7 @@ describe.each(kvNamed)("the hidden message after its TTL (%s)", (_name, { name, 
       ).json(),
     );
     ops.patch(decode.id, { status: "succeeded" });
-    const handoff = createMessageHandoff(deps.kv);
+    const handoff = createTestMessageHandoff(deps.kv);
     await handoff.putRevealed(decode.id, { lsb: SECRET });
     expect(hasSecret(await (await ann.request("GET", `/operations/${decode.id}`)).text())).toBe(
       true,

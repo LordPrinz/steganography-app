@@ -62,6 +62,24 @@ reach Postgres or the logs.
   rewrite. Redis still holds no message for longer than its TTL, but the file is disk, so it must be
   protected like the database.
 
+## Update: handoff values are encrypted (#97)
+
+The stego key and the hidden messages sit in Redis for up to 15 minutes, and the AOF can keep them longer, so
+`op:{id}:key`, `op:{id}:message` and `op:{id}:revealed` are sealed before they are written.
+
+- AES-256-GCM through Web Crypto (`packages/kv/src/cipher.ts`, no new dependency). Each value gets a fresh random
+  12-byte IV; the stored form is `base64url(iv || ciphertext || tag)`.
+- The associated data is the Redis key name itself, which holds the operation id and the field. A value copied to
+  another operation or another field does not open. A wrong key, a changed byte or a malformed value reads as
+  absent, like an expired one.
+- The key is `HANDOFF_ENCRYPTION_KEY`, 32 bytes in base64 (`openssl rand -base64 32`). It is required by the API
+  and the worker, both validate it at start, and both must hold the same value. It is not stored in Redis.
+  Changing it drops the operations in flight: their jobs fail as `message_expired`.
+- The messages and the revealed text use the same code path as the key, so they are sealed too.
+- This is not access control. Whoever can read Redis and the process environment still reads everything, and
+  whoever can write to Redis can delete values. Redis still needs a password, a private network and TLS in
+  production.
+
 ## Update: waking the worker (#52)
 
 Redis pub/sub also tells the worker that a job was enqueued. It is a hint, not a queue.
