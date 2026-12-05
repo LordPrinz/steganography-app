@@ -2,11 +2,11 @@
 # Images for the API, the worker and the migration release step (ADR 11). Build from the repository root:
 #   docker build -f infra/Dockerfile.server --target api -t stego-api .
 # Targets: api, worker, migrate.
-
-ARG BUN_VERSION=1.4.4
+#
+# Base images are pinned by digest (tag plus digest in every FROM); Dependabot bumps both.
 
 # --- build: C compiler for @stego/native, then bun build --compile ---
-FROM oven/bun:${BUN_VERSION} AS build
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
@@ -23,7 +23,7 @@ RUN bun build packages/db/scripts/migrate.ts --target=bun --outfile /out/migrate
     && cp -r packages/db/migrations /out/migrate/migrations
 
 # --- runtime base: only what a compiled binary and the shared library need ---
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
@@ -43,13 +43,19 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${API_PORT}/api/v1/health/ready" || exit 1
 CMD ["stego-api"]
 
-# The worker has no HTTP port; the orchestrator restarts it when the process exits.
+# The worker has no HTTP port. Its poll loop rewrites /tmp/worker-heartbeat once per iteration and every 30 s while a
+# job runs (apps/worker/src/heartbeat.ts); the check fails when the file is older than five minutes, i.e. the loop
+# has stopped progressing. A single synchronous native call blocks the loop too: the 5 minute window leaves room for
+# the largest accepted image (4096x4096), whose steps take seconds, and a call that outlasts it counts as stuck.
 FROM runtime AS worker
 COPY --from=build /out/worker /usr/local/bin/stego-worker
+ENV WORKER_HEARTBEAT_FILE=/tmp/worker-heartbeat
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD test -n "$(find "$WORKER_HEARTBEAT_FILE" -mmin -5 2>/dev/null)" || exit 1
 CMD ["stego-worker"]
 
 # Release step: applies pending migrations and exits. Needs only DATABASE_URL.
-FROM oven/bun:${BUN_VERSION}-slim AS migrate
+FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS migrate
 WORKDIR /app
 COPY --from=build /out/migrate/ ./
 USER bun

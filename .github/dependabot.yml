@@ -25,3 +25,23 @@ updates:
     commit-message:
       prefix: "[ST-33] build"
       include: scope
+  # Base images in infra/Dockerfile.* (pinned by digest, tag kept in the comment) and the Caddy image in
+  # infra/compose.prod.yml.
+  - package-ecosystem: docker
+    directory: /infra
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "[ST-33] build"
+      include: scope
+    ignore:
+      # Node 24 is the LTS Next.js runs on; Bun is bumped together with the lockfile and CI.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+  - package-ecosystem: docker-compose
+    directory: /infra
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "[ST-33] build"
+      include: scope

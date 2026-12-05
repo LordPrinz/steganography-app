@@ -18,6 +18,8 @@ const Env = z.object({
     .positive()
     .max(2 ** 31 - 1)
     .default(10 * 60_000),
+  // Touched by the poll loop; the container healthcheck fails when it goes stale (infra/Dockerfile.server).
+  WORKER_HEARTBEAT_FILE: z.string().min(1).default("/tmp/worker-heartbeat"),
 });
 export type Env = z.infer<typeof Env>;
 

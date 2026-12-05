@@ -49,7 +49,9 @@ Repository variable:
 
 Better: store the `DEPLOY_*` secrets in the `production` environment (Settings, Environments) instead of as
 repository secrets, restrict that environment to the `main` branch and add a required reviewer. Then only an
-approved run on `main` can read the key. The workflow also refuses to build or deploy from any other ref.
+approved run on `main` can read the key. The workflow also refuses to build or deploy from any other ref. Set the
+environment's deployment branches to `main` only; without that restriction a run from another ref could reach the
+secrets if the workflow guard were ever edited.
 
 The deploy user is root-equivalent on the VM (it runs Docker). To limit what a leaked key can do, pin it in
 `authorized_keys` to a forced command that only runs the release steps, with the `restrict` option.
@@ -61,9 +63,93 @@ A push to `main` runs `deploy.yml`: gate, four image builds, then on the VM `doc
 then web and Caddy. The job fails if the migration fails or a container does not become healthy within four minutes.
 Images are tagged with the commit SHA and `latest`.
 
-To roll back, run the previous commit's tag by hand on the VM:
-`IMAGE_PREFIX=ghcr.io/<owner>/<repo> IMAGE_TAG=<sha> docker compose --env-file .env -f compose.prod.yml up -d --wait`.
-Migrations are not undone.
+## Rolling back
+
+Open Actions, Deploy, Run workflow, choose `main` and enter the full commit SHA of an earlier release in
+`rollback_tag`. The run skips the image builds and the migration, goes through the same `production` environment
+and secrets as a deploy, uploads `infra/rollback.sh` with the stack definition and runs it on the VM. Only
+`main` can start it, and the tag must be a 40-character hex SHA. Images are kept in GHCR under every release SHA, so
+any release whose tag was not deleted works.
+
+By hand, on the VM, with the registry login in place:
+
+```bash
+cd /opt/stego
+IMAGE_PREFIX=ghcr.io/<owner>/<repo> ./rollback.sh <sha>
+```
+
+The script pulls first and stops when the tag does not exist, so a typo changes nothing, then runs
+`up -d --wait`. Migrations are not undone: the older `migrate` image applies nothing and ignores newer migrations,
+so the older code has to work with the schema as it is now. Migrations are forward-only; when a release changed
+the schema in a way the previous code cannot read, ship a fix forward instead.
+
+Rollback is manual on purpose (decision recorded for PR #107): a failed deploy fails the run and leaves the VM
+in whatever state `up --wait` reached, and a person picks the release to return to. An automatic rollback would
+have to guess whether the failure was the code, the migration or the environment, and the old code may not run
+against a migrated schema. Things to know when you do it:
+
+- A rollback run waits in the same `deploy` concurrency group as deploys. A push to `main` that arrives while it is
+  queued can supersede it, so check in Actions that the run you started actually executed.
+- A rollback applies the current `compose.prod.yml` (uploaded from `main`) with the old images. A release that
+  changed the Compose file together with the code is not restored as a whole.
+- After a rollback, `main` still contains the bad commit and the next push deploys it again. Revert it on `main`
+  (or fix forward) before merging anything else.
+
+## Container hardening
+
+`compose.prod.yml` starts every container with all capabilities dropped (Caddy gets back `NET_BIND_SERVICE` only),
+`no-new-privileges`, a read-only root filesystem, a process limit and a memory limit. Writable paths are tmpfs:
+`/tmp` everywhere, `/config` for Caddy and Next's cache directory `apps/web/.next/cache` for the web container, each
+capped in size (`size=64m`; 16m for `/config`) and mounted `noexec,nosuid,nodev` (Docker's tmpfs default).
+Caddy's certificates live in the `caddy-data` volume. When a service needs another writable path, add a tmpfs or
+volume for that path instead of dropping `read_only`.
+
+The worker has no port, so its image checks a heartbeat file instead. The worker's poll loop rewrites
+`/tmp/worker-heartbeat` once per iteration (every second while idle) and every 30 seconds while a job runs, and the
+healthcheck fails when the file is older than five minutes. That detects a poll loop that has stopped progressing,
+for example one stuck on a hung call. A long synchronous native call blocks the loop and every timer, so one that
+outlasts the window also looks stale; five minutes is far above the seconds a step of the largest accepted image
+(4096x4096) takes. A worker that turns `unhealthy` (`docker compose ps`) is not restarted by Compose; look at it
+with `docker compose logs worker` and restart it by hand. A failed heartbeat write is logged and does not stop the
+worker.
+
+Pinned inputs: GitHub Actions are referenced by full commit SHA with the version in a trailing comment, and the base
+images in `infra/Dockerfile.*` and `compose.prod.yml` by tag and `@sha256:` digest together (`image:tag@sha256:...`). Dependabot
+(`.github/dependabot.yml`) updates actions, Dockerfiles and the Compose file and rewrites SHA and digest together.
+To pin a new reference yourself, use `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (dereference an annotated tag
+with `git/tags/<sha>`) or `docker buildx imagetools inspect <image>:<tag>`.
+
+## Network and client IPs
+
+Compose gives the web container a fixed address, `WEB_IPV4` (default `172.28.0.10`) inside `WEB_SUBNET` (default
+`172.28.0.0/24`), and passes the same `WEB_IPV4` to the API as `TRUSTED_PROXIES`, so the trusted peer cannot drift
+from the real one. Set both in `/opt/stego/.env` when the default range overlaps a VPC or VPN range, and keep
+the address inside the subnet. Changing `WEB_SUBNET` makes Compose recreate the network, which briefly
+takes the stack offline. Do not set `TRUSTED_PROXIES` there; the Compose value wins anyway.
+
+Rate limits and the login throttle key on the client IP that Caddy puts in `X-Client-IP` from the connection's
+remote address. Docker's userland proxy (`docker-proxy`) can hide it: IPv6 connections that are forwarded through
+it reach Caddy from the bridge gateway, and then all IPv6 clients share one bucket. Check it after the first
+deploy and after changing the Docker daemon settings:
+
+```bash
+# 1. Add a bare `log` line to the site block of /opt/stego/Caddyfile.prod and restart caddy (remove it afterwards).
+# 2. From an IPv6 host and from an IPv4 host (and ideally a second IPv6 host):
+curl -6 -s -o /dev/null https://<site>/api/v1/health
+curl -4 -s -o /dev/null https://<site>/api/v1/health
+# 3. Read the peer address Caddy saw:
+docker compose --env-file .env -f compose.prod.yml logs --tail 20 caddy | grep -o '"remote_ip":"[^"]*"'
+```
+
+What to look for: `remote_ip` is the address of the client, not the bridge gateway (`172.28.0.1` for the default
+subnet) or another Docker-internal address. When it is the gateway, fix Docker, not the application:
+
+1. Enable IPv6 NAT in `/etc/docker/daemon.json` with `{"ipv6": true, "fixed-cidr-v6": "<ULA /64>", "ip6tables": true}`
+   and restart Docker, or
+2. turn the userland proxy off with `{"userland-proxy": false}` so the kernel's NAT keeps the source address, or
+3. serve IPv4 only: publish just the IPv4 DNS record and leave `AAAA` out.
+
+With IPv4 only (the default Docker setup does not publish IPv6 ports) every client is distinct already.
 
 ## Security headers
 
