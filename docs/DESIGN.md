@@ -190,6 +190,8 @@ each kernel with a naive TS oracle, and an ASan/UBSan harness checks memory safe
     `TRUSTED_PROXIES` (the Next server); from anyone else it uses the socket address. **In production Next
     must be reachable only through Caddy**, or clients can pick their own IP. Deployment (ST-23) has to
     keep that.
+- The baseline is checked by `apps/api/src/security.test.ts`; findings and accepted risks are in
+  [security-review.md](security-review.md).
 - Storage: private bucket, keys `users/{userId}/{uuid}.png`, short-lived presigned URLs issued only
   after an ownership check. Every query by id is scoped to the current user.
 - Uploads (`POST /api/v1/images`, multipart field `file`; with several `file` parts the first counts):

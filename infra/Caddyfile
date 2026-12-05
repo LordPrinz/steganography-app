@@ -7,6 +7,12 @@
 }
 
 :8080 {
+	# On every response, the proxied /api and /storage ones included: Next's own headers() skip rewrites.
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+	}
 	reverse_proxy {$WEB_UPSTREAM:host.docker.internal:3000} {
 		header_up X-Client-IP {remote_host}
 	}

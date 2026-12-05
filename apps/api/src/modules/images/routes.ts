@@ -103,7 +103,8 @@ export function imageRoutes({ images, kv, requireUser }: ImageRoutesDeps) {
         const user = await requireUser(req);
         const image = await images.get(user.id, imageId(req));
         if (!image) throw notFound();
-        return json<ImageDetail>(image);
+        // The response carries presigned URLs, minted per request.
+        return json<ImageDetail>(image, { headers: { "Cache-Control": "no-store" } });
       },
 
       DELETE: async (req: BunRequest<"/images/:id">) => {

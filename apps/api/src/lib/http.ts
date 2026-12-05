@@ -1,8 +1,11 @@
 import type { ApiError } from "@stego/contracts";
 import type { z } from "zod";
 
+/** JSON responses are never sniffed into another type, whatever the front door adds or drops. */
 export function json<T>(body: T, init?: ResponseInit): Response {
-  return Response.json(body, init);
+  const headers = new Headers(init?.headers as ConstructorParameters<typeof Headers>[0]);
+  headers.set("X-Content-Type-Options", "nosniff");
+  return Response.json(body, { ...init, headers });
 }
 
 export const API_PREFIX = "/api/v1";
