@@ -53,12 +53,11 @@ describe("refresh tokens while Redis is down (ADR 0003)", () => {
     throw new Error("redis down");
   };
 
-  function setup(lines: string[]) {
-    const clock = MARKER * 1000;
+  function setup(lines: string[], time = { ms: MARKER * 1000 }) {
     const accessTokens = createAccessTokens({
       secret,
       ttlSeconds: ACCESS_TTL_SECONDS,
-      now: () => clock,
+      now: () => time.ms,
     });
     const auth = createAuthService({
       users: createMemoryUserRepository(),
@@ -67,15 +66,16 @@ describe("refresh tokens while Redis is down (ADR 0003)", () => {
       accessTokens,
       refreshTtlMs: 7 * 24 * 3_600_000,
       accessTtlMs: ACCESS_TTL_SECONDS * 1000,
-      now: () => clock,
-      degraded: createDegradationLog({ now: () => clock, warn: (line) => lines.push(line) }),
+      now: () => time.ms,
+      degraded: createDegradationLog({ now: () => time.ms, warn: (line) => lines.push(line) }),
     });
     return auth;
   }
 
   test("logout still revokes the refresh token in Postgres, and the outage is logged once", async () => {
     const lines: string[] = [];
-    const auth = setup(lines);
+    const time = { ms: MARKER * 1000 };
+    const auth = setup(lines, time);
     await auth.register("ann@example.com", "correct horse battery");
     const session = await auth.login("ann@example.com", "correct horse battery");
     if (!session) throw new Error("login failed");
@@ -86,9 +86,14 @@ describe("refresh tokens while Redis is down (ADR 0003)", () => {
     });
 
     expect((await auth.refresh(session.refreshToken)).status).toBe("invalid");
-    // The access token fails open, which is the accepted trade-off; each failure kind logs once.
-    expect((await auth.authenticate(session.accessToken))?.email).toBe("ann@example.com");
     expect(lines.map((l) => JSON.parse(l).kind)).toEqual(["denylist"]);
+
+    // A minute later the authenticate path reports by itself, one line per lookup kind.
+    time.ms += 60_000;
+    lines.length = 0;
+    // The access token fails open, which is the accepted trade-off.
+    expect((await auth.authenticate(session.accessToken))?.email).toBe("ann@example.com");
+    expect(lines.map((l) => JSON.parse(l).kind).sort()).toEqual(["denylist", "revoked-before"]);
     expect(lines.join("")).not.toContain("ann@example.com");
   });
 

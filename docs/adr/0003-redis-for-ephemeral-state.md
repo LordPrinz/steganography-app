@@ -81,10 +81,23 @@ while Redis is down. The failure is made visible and bounded instead of turned i
 
 - Rationale: guessing a password is bounded by the argon2id cost of every attempt, and a logged-out access
   token lives 15 minutes at most. A Redis outage must not lock every user out of the app.
-- Visibility: each fail-open path (`denylist`, `revoked-before`, `rate-limit`) emits one structured warning,
+- Visibility: each fail-open path emits one structured warning,
   `{"level":"warn","event":"auth_fail_open","kind":...,"suppressed":n}`, at most once per 60 seconds per kind.
-  `suppressed` counts the failures skipped in between. The line holds no user, token, IP or error text.
-- Health: `/health/ready` already answers 503 with `redis: "down"`, so no extra degraded flag exists.
+  `suppressed` counts the failures skipped since the previous line, and is reported only by the next failure
+  after the window; if the outage ends first, those counts are never logged. The line holds no user, token, IP
+  or error text. The JSON shape with `event` and `kind` fields is new on purpose: it is meant to be filtered
+  by log tooling, unlike the free-text lines elsewhere.
+- Kinds and where they come from:
+  - `denylist`: the denylist write in `logout`, and the denylist read in `authenticate`.
+  - `revoked-before`: the marker write on refresh token reuse, and the marker read in `authenticate`.
+  - `rate-limit`: the login failure counter, the known-client read and write in `POST /auth/login`, and the
+    limiter checks in `lib/rate-limit.ts`.
+- Out of scope: the cache and progress fallbacks in `modules/operations/service.ts` degrade to Postgres
+  without being reported here. That is intentional and tracked separately.
+- Health: `/health/ready` already answers 503 with `redis: "down"`, so no extra degraded flag exists. The
+  api container healthcheck calls it, but that only gates startup order and the deploy's
+  `docker compose up --wait`; nothing restarts an unhealthy container or takes the API out of rotation
+  (Caddy proxies to web without an active check), so users keep being served while Redis is down.
 - Hard exception: Postgres stays the source of truth for refresh tokens. Logout and refresh token reuse
   revoke them there without Redis, so a session cannot be extended during an outage (tests in
   `modules/auth/service.test.ts` and `security.test.ts`). Only the already issued access tokens outlive it.
