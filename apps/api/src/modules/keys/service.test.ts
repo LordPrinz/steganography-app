@@ -220,3 +220,22 @@ describe("account key envelope (ADR 12)", () => {
     expect(await envelope.unwrap(USER, "row-b", sealed)).toBeNull();
   });
 });
+
+describe("revoke racing resolveAccountKey", () => {
+  test("an envelope wiped while it was being opened is not handed out", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const envelope = createKeyEnvelope(TEST_KEY_ENCRYPTION_KEY);
+    const racing = {
+      ...envelope,
+      async unwrap(userId: string, keyId: string, wrapped: Uint8Array) {
+        const key = await envelope.unwrap(userId, keyId, wrapped);
+        await repo.revokeActive(userId);
+        return key;
+      },
+    };
+    const keys = createKeyService({ keys: repo, envelope: racing });
+    await keys.issue(USER);
+    const id = (await repo.findActiveByUser(USER))?.id as string;
+    expect(await keys.resolveAccountKey(USER, id)).toEqual({ ok: false, error: "key_revoked" });
+  });
+});

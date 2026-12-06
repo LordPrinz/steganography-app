@@ -147,6 +147,12 @@ export function createKeyService({
       }
       const key = await envelope.unwrap(userId, row.id, row.wrapped_key);
       if (!key) throw new Error("A stored key envelope did not open; check KEY_ENCRYPTION_KEY");
+      // A revoke that committed while the envelope was being opened wins: read the row once more.
+      const current = await keys.findOwnedById(userId, row.id);
+      if (!current?.wrapped_key) {
+        key.fill(0);
+        return { ok: false, error: keyId === undefined ? "no_account_key" : "key_revoked" };
+      }
       await keys.markUsed(row.id);
       return { ok: true, keyId: row.id, key };
     },

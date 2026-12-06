@@ -434,8 +434,11 @@ export function createOperationService({
         if (account.ok) {
           const salt = crypto.getRandomValues(new Uint8Array(PLACEMENT_SALT_BYTES));
           placement = { keyId: account.keyId, salt: encodeSalt(salt) };
-          keyBytes = deriveImageKey(account.key, salt);
-          account.key.fill(0);
+          try {
+            keyBytes = deriveImageKey(account.key, salt);
+          } finally {
+            account.key.fill(0);
+          }
         } else if (requireAccountKey) {
           throw new AccountKeyRequiredError("An account key is required to encode");
         }
