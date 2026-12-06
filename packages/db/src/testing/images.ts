@@ -33,6 +33,8 @@ export function createMemoryImageRepository(): ImageRepository {
         size_bytes: image.sizeBytes,
         sha256: image.sha256,
         expires_at: null,
+        placement_salt: image.placement ? new Uint8Array(image.placement.salt) : null,
+        placement_key_id: image.placement?.keyId ?? null,
         created_at: new Date(),
       };
       images.set(row.id, row);
@@ -61,6 +63,8 @@ export function createMemoryImageRepository(): ImageRepository {
         size_bytes: image.sizeBytes,
         sha256: image.sha256,
         expires_at: new Date(now + ttlMs),
+        placement_salt: null,
+        placement_key_id: null,
         created_at: new Date(),
       };
       images.set(row.id, row);
@@ -91,6 +95,24 @@ export function createMemoryImageRepository(): ImageRepository {
     async findOwned(userId, id) {
       const row = owned(userId, id);
       return row && { ...row };
+    },
+
+    async findPlacementBySha(userId, sha256) {
+      const newest = [...images.values()]
+        .filter(
+          (row) =>
+            row.user_id === userId &&
+            row.sha256 === sha256 &&
+            row.placement_salt !== null &&
+            row.placement_key_id !== null,
+        )
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())[0];
+      return newest
+        ? {
+            keyId: newest.placement_key_id as string,
+            salt: new Uint8Array(newest.placement_salt as Uint8Array),
+          }
+        : null;
     },
 
     async listPage(userId, { limit, after }) {

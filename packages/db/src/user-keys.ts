@@ -16,17 +16,45 @@ export type RotateKeyResult =
 
 export type RevokeKeyResult = { status: "revoked"; key: UserKeyRow } | { status: "no_active" };
 
-/** Keys are stored only as SHA-256 hex; callers hash the raw key before every call. */
+/**
+ * A key's envelope (ADR 12), sealed by the caller for the row id it names: the id is part of the
+ * associated data, so the caller picks it before the row exists.
+ */
+export interface SealedKey {
+  id: string;
+  wrappedKey: Uint8Array;
+}
+
+/**
+ * Keys are stored as SHA-256 hex, plus an envelope the caller seals; callers hash the raw key before
+ * every call and never get a key back that they did not seal.
+ */
 export interface UserKeyRepository {
-  issue(userId: string, keyHash: string): Promise<IssueKeyResult>;
+  issue(userId: string, keyHash: string, sealed?: SealedKey): Promise<IssueKeyResult>;
   findActiveByUser(userId: string): Promise<UserKeyRow | null>;
   /** Owner-scoped lookup by hash, active or revoked: another user's key is never found. */
   findByUserAndHash(userId: string, keyHash: string): Promise<UserKeyRow | null>;
+  /** Owner-scoped lookup by id (a key version): another user's key is never found. */
+  findOwnedById(userId: string, id: string): Promise<UserKeyRow | null>;
+  /** Every key version of the user, newest first. */
+  listByUser(userId: string): Promise<UserKeyRow[]>;
+  /**
+   * Revokes the user's active key and wipes the envelope of every key the user ever had, so no image of
+   * the account can be decoded through the app any more (ADR 12). The wipe happens even with no active key.
+   */
   revokeActive(userId: string): Promise<RevokeKeyResult>;
-  /** Revokes the user's active key and issues `nextHash` in its place, atomically. */
-  rotate(userId: string, nextHash: string): Promise<RotateKeyResult>;
+  /**
+   * Revokes the user's active key and issues `nextHash` in its place, atomically. The previous key keeps
+   * its envelope, so images placed with it stay readable.
+   */
+  rotate(userId: string, nextHash: string, sealed?: SealedKey): Promise<RotateKeyResult>;
   /** Updates `last_used_at` at most once a minute, so verifying a key does not write on every request. */
   markUsed(id: string): Promise<void>;
+}
+
+/** Bun returns bytea as a Buffer; callers and the in-memory fake see a plain Uint8Array. */
+function toRow(row: UserKeyRow): UserKeyRow {
+  return { ...row, wrapped_key: row.wrapped_key && new Uint8Array(row.wrapped_key) };
 }
 
 export function createUserKeyRepository(sql: SQL): UserKeyRepository {
@@ -37,7 +65,7 @@ export function createUserKeyRepository(sql: SQL): UserKeyRepository {
     tx`SELECT 1 FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
 
   return {
-    issue(userId, keyHash) {
+    issue(userId, keyHash, sealed) {
       return sql.begin(async (tx): Promise<IssueKeyResult> => {
         await lockUser(tx, userId);
         const [active] = await tx<{ id: string }[]>`
@@ -45,11 +73,12 @@ export function createUserKeyRepository(sql: SQL): UserKeyRepository {
         `;
         if (active) return { status: "has_active" };
         const [key] = await tx<UserKeyRow[]>`
-          INSERT INTO user_keys (user_id, key_hash) VALUES (${userId}, ${keyHash})
+          INSERT INTO user_keys (id, user_id, key_hash, wrapped_key)
+          VALUES (${sealed?.id ?? crypto.randomUUID()}, ${userId}, ${keyHash}, ${sealed?.wrappedKey ?? null})
           ON CONFLICT DO NOTHING
           RETURNING *
         `;
-        return key ? { status: "issued", key } : { status: "hash_taken" };
+        return key ? { status: "issued", key: toRow(key) } : { status: "hash_taken" };
       });
     },
 
@@ -57,29 +86,47 @@ export function createUserKeyRepository(sql: SQL): UserKeyRepository {
       const [key] = await sql<UserKeyRow[]>`
         SELECT * FROM user_keys WHERE user_id = ${userId} AND revoked_at IS NULL
       `;
-      return key ?? null;
+      return key ? toRow(key) : null;
     },
 
     async findByUserAndHash(userId, keyHash) {
       const [key] = await sql<UserKeyRow[]>`
         SELECT * FROM user_keys WHERE user_id = ${userId} AND key_hash = ${keyHash}
       `;
-      return key ?? null;
+      return key ? toRow(key) : null;
+    },
+
+    async findOwnedById(userId, id) {
+      const [key] = await sql<UserKeyRow[]>`
+        SELECT * FROM user_keys WHERE user_id = ${userId} AND id = ${id}
+      `;
+      return key ? toRow(key) : null;
+    },
+
+    async listByUser(userId) {
+      const rows = await sql<UserKeyRow[]>`
+        SELECT * FROM user_keys WHERE user_id = ${userId} ORDER BY created_at DESC, id DESC
+      `;
+      return rows.map(toRow);
     },
 
     revokeActive(userId) {
       return sql.begin(async (tx): Promise<RevokeKeyResult> => {
         await lockUser(tx, userId);
         const [key] = await tx<UserKeyRow[]>`
-          UPDATE user_keys SET revoked_at = now()
+          UPDATE user_keys SET revoked_at = now(), wrapped_key = NULL
           WHERE user_id = ${userId} AND revoked_at IS NULL
           RETURNING *
         `;
-        return key ? { status: "revoked", key } : { status: "no_active" };
+        await tx`
+          UPDATE user_keys SET wrapped_key = NULL
+          WHERE user_id = ${userId} AND wrapped_key IS NOT NULL
+        `;
+        return key ? { status: "revoked", key: toRow(key) } : { status: "no_active" };
       });
     },
 
-    rotate(userId, nextHash) {
+    rotate(userId, nextHash, sealed) {
       return sql
         .begin(async (tx): Promise<RotateKeyResult> => {
           await lockUser(tx, userId);
@@ -90,14 +137,15 @@ export function createUserKeyRepository(sql: SQL): UserKeyRepository {
           `;
           if (!previous) return { status: "no_active" };
           const [key] = await tx<UserKeyRow[]>`
-            INSERT INTO user_keys (user_id, key_hash, rotated_from)
-            VALUES (${userId}, ${nextHash}, ${previous.id})
+            INSERT INTO user_keys (id, user_id, key_hash, rotated_from, wrapped_key)
+            VALUES (${sealed?.id ?? crypto.randomUUID()}, ${userId}, ${nextHash}, ${previous.id},
+                    ${sealed?.wrappedKey ?? null})
             ON CONFLICT DO NOTHING
             RETURNING *
           `;
           // A duplicate hash must not leave the user without a key: undo the revoke.
           if (!key) throw new HashTakenError();
-          return { status: "rotated", key, previous };
+          return { status: "rotated", key: toRow(key), previous: toRow(previous) };
         })
         .catch((error) => {
           if (error instanceof HashTakenError) return { status: "hash_taken" };
