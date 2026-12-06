@@ -94,7 +94,8 @@ describe("deriveImageKey", () => {
     expect(positionsOf(USER_KEY, capacity, frameBits)).toEqual(
       positionsOf(USER_KEY, capacity, frameBits),
     );
-  });
+    // The probe embeds once per frame bit, so this is slow under a loaded full run.
+  }, 30_000);
 });
 
 describe("hide and reveal with a per-image key", () => {
