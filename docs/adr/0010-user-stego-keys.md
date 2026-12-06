@@ -1,7 +1,12 @@
 # 10. User steganography keys
 
-- **Status:** accepted
+- **Status:** accepted; superseded in part by [ADR 12](0012-per-image-placement-keys.md)
 - **Date:** 2026-12-04
+
+> ADR 12 changes three things here. The API keeps each key sealed under a key encryption key, so encode and
+> decode use the account key without the user typing it, with a key derived per image. Rotation keeps older
+> versions readable. Revocation wipes every version and is the cutoff. The parts below marked
+> "superseded in part" describe the typed-key (legacy) path, which still works as written.
 
 ## Context
 
@@ -80,7 +85,7 @@ key changes embedding, and how it travels to the worker.
 - The permutation is not encryption. It hides where the bits are, not what they say; a frame read
   from the right slots is still plain. Encrypting the payload is out of scope here.
 
-**Transport (#56, #57)**
+**Transport (#56, #57)** (superseded in part by ADR 12: without a typed key the account key is used)
 
 - The user sends the key with each encode and each decode request. Both need the user's **active**
   key, because issue #59 requires that a revoked key never reveals content. The API hashes the key and
@@ -99,6 +104,9 @@ key changes embedding, and how it travels to the worker.
   mind.
 
 ## Consequences
+
+(The first two points are superseded in part by ADR 12: the server keeps an envelope of each key issued after
+it, and rotation keeps older versions readable.)
 
 - A lost key cannot be recovered: the server has only its hash. Messages hidden with it can no longer
   be read; the UI has to say so when it shows the key.

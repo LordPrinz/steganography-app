@@ -349,11 +349,15 @@ each kernel with a naive TS oracle, and an ASan/UBSan harness checks memory safe
 
 ### User steganography keys
 
-Each user has one active secret key (32 random bytes, shown once as `sk_` + base64url). Only its SHA-256
-is stored, in `user_keys`; passwords stay argon2id hashes in `users.password_hash`. The key will decide
-where a method places the frame bits (`keyed(method, key)`, a seeded permutation of bit slots), and it
-reaches the worker only through Redis with a TTL, like the hidden message. A wrong key gives a frame
-error. Rotation revokes the old key and issues a new one in one transaction. Details: ADR 10.
+Each user has one active secret key (32 random bytes, shown once as `sk_` + base64url). `user_keys` stores its
+SHA-256 and, since ADR 12, the key sealed with AES-256-GCM under the API's `KEY_ENCRYPTION_KEY`; passwords stay
+argon2id hashes in `users.password_hash`. The key decides where a method places the frame bits
+(`keyed(method, key)`, a seeded permutation of bit slots). Encode without a typed key derives a key for that
+image, `deriveImageKey(userKey, salt)` (HKDF-SHA-256, 16-byte salt), so two images of one user use unrelated
+positions. The salt and the key version are stored on the stego image and in a receipt, so decode finds them
+again. Only the image key reaches the worker, through Redis with a TTL like the hidden message. A wrong key gives
+a frame error. Rotation issues a new version and keeps older ones readable; revocation wipes every version and
+nothing of the account decodes after it. A typed key still works as the legacy path. Details: ADR 10, ADR 12.
 
 ### Bun built-ins over libraries
 
@@ -382,7 +386,7 @@ as `psnr`, `ssim` and `ber`.
 ## Data model
 
 Defined in `packages/db/migrations/*.sql`, mirrored by row types in `packages/db/src/types.ts`:
-`users`, `refresh_tokens`, `user_keys` (hashed stego keys, ADR 10), `images`, `operations` (user-visible history), `jobs` (work queue).
+`users`, `refresh_tokens`, `user_keys` (hashed and sealed stego keys, ADR 10 and 12), `images` (stego images keep their placement salt, ADR 12), `operations` (user-visible history), `jobs` (work queue).
 `images.expires_at` is set for `variant` images (attacked images of the lab) and null for every other kind;
 a check constraint keeps the two in step, and a partial index serves the worker's expiry sweep.
 Queries are tagged-template SQL (`` sql`SELECT … WHERE id = ${id}` ``), parameterised by Bun.
