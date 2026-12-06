@@ -10,7 +10,17 @@ import {
   type StegoMethod,
 } from "@stego/contracts";
 import { useMutation } from "@tanstack/react-query";
-import { Layers, Loader2, Plus, RotateCcw, ScanSearch, Trash2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Download,
+  Layers,
+  Loader2,
+  Plus,
+  RotateCcw,
+  ScanSearch,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
@@ -43,6 +53,7 @@ import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
 import { keyRefusalMessage } from "@/lib/key-errors.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { capacityRefusal, requestErrorMessage } from "@/lib/operation-errors.ts";
+import { receiptFileContent, receiptFilename } from "@/lib/receipt.ts";
 
 interface LayerDraft {
   key: number;
@@ -356,6 +367,7 @@ function EncodeOutcome({ operation }: { operation: Operation }) {
 
   return (
     <>
+      {result?.receipt && <ReceiptCard operationId={operation.id} receipt={result.receipt} />}
       {result && (
         <Card>
           <CardHeader>
@@ -455,5 +467,56 @@ function Metric({ label, value }: { label: string; value: string }) {
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="font-medium tabular-nums">{value}</dd>
     </div>
+  );
+}
+
+function ReceiptCard({ operationId, receipt }: { operationId: string; receipt: string }) {
+  const [copied, setCopied] = useState(false);
+
+  function download() {
+    const url = URL.createObjectURL(
+      new Blob([receiptFileContent(receipt)], { type: "text/plain" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = receiptFilename(operationId);
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Receipt</CardTitle>
+        <CardDescription>
+          Keep it to reveal a copy of this image that the app did not store. It is not secret, and
+          it is useless without your key.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <code className="rounded-lg border bg-muted/40 p-3 font-mono text-sm break-all">
+          {receipt}
+        </code>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              await navigator.clipboard.writeText(receipt).catch(() => undefined);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? <Check /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={download}>
+            <Download />
+            Download
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

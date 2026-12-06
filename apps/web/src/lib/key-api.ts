@@ -1,9 +1,12 @@
-import { IssuedKey, KeyStatus } from "@stego/contracts";
+import { IssuedKey, KeyStatus, KeyVersionList } from "@stego/contracts";
 import { ApiRequestError, apiDelete, apiGet, apiPost } from "@/lib/api.ts";
 
 export const KEY_STATUS_PATH = "/api/v1/keys/active";
 /** Cache key of the status query; the path alone would collide with a `useApiQuery` that expects a 404 to throw. */
 export const KEY_STATUS_QUERY_KEY = ["keys", "active"] as const;
+
+export const KEY_VERSIONS_PATH = "/api/v1/keys";
+export const KEY_VERSIONS_QUERY_KEY = ["keys", "versions"] as const;
 
 export type KeyCheck = { ok: true } | { ok: false; error: unknown };
 
@@ -32,4 +35,9 @@ export async function fetchKeyStatus(): Promise<KeyStatus | null> {
     if (error instanceof ApiRequestError && error.status === 404) return null;
     throw error;
   }
+}
+
+/** Every version of the user's key, newest first as the API orders them. */
+export async function fetchKeyVersions(): Promise<KeyVersionList["versions"]> {
+  return (await apiGet(KEY_VERSIONS_PATH, KeyVersionList)).versions;
 }
