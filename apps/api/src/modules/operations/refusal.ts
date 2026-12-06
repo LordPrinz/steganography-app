@@ -37,7 +37,11 @@ function refusal(error: unknown): unknown {
       : new HttpError(400, "key_invalid", "This is not a valid key for your account");
   }
   if (error instanceof AccountKeyRequiredError) {
-    return new HttpError(409, "key_required", "Create a key on the key page before encoding");
+    return new HttpError(
+      409,
+      "key_required",
+      "Create a key, or rotate a legacy one, on the key page before encoding",
+    );
   }
   if (error instanceof InvalidMethodError) {
     return new HttpError(400, "invalid_request", "The method parameters are not valid");

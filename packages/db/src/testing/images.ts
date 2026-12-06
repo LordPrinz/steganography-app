@@ -106,7 +106,12 @@ export function createMemoryImageRepository(): ImageRepository {
             row.placement_salt !== null &&
             row.placement_key_id !== null,
         )
-        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())[0];
+        // Newest wins; a tie in the same millisecond goes to the later insert, as with Postgres's later now().
+        .reduce<ImageRow | undefined>(
+          (best, row) =>
+            !best || row.created_at.getTime() >= best.created_at.getTime() ? row : best,
+          undefined,
+        );
       return newest
         ? {
             keyId: newest.placement_key_id as string,
