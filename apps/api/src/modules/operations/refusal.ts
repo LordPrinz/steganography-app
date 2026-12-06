@@ -1,5 +1,6 @@
 import { HttpError } from "../../lib/http.ts";
 import {
+  AccountKeyRequiredError,
   ExperimentImageTooLargeError,
   ExperimentImageTooSmallError,
   InvalidMethodError,
@@ -34,6 +35,9 @@ function refusal(error: unknown): unknown {
     return error.code === "key_revoked"
       ? new HttpError(403, "key_revoked", "This key was revoked or rotated")
       : new HttpError(400, "key_invalid", "This is not a valid key for your account");
+  }
+  if (error instanceof AccountKeyRequiredError) {
+    return new HttpError(409, "key_required", "Create a key on the key page before encoding");
   }
   if (error instanceof InvalidMethodError) {
     return new HttpError(400, "invalid_request", "The method parameters are not valid");

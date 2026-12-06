@@ -80,6 +80,21 @@ describe("deriveImageKey", () => {
     const shared = a.filter((p) => new Set(b).has(p)).length;
     expect(shared).toBeLessThan(10);
   });
+
+  test("one user, two images of one size: the frames share only chance slots", () => {
+    // LSB, 1 bit per channel on 256 x 256: 196 608 slots; a 64-byte message is a 608-bit frame. Two
+    // independent placements share 608^2 / 196 608, about 1.9 slots, by chance; the same placement shares
+    // all 608. Exact disjointness cannot hold for independent random placements, so this checks chance level.
+    const capacity = 256 * 256 * 3;
+    const frameBits = (64 + 12) * 8;
+    const a = positionsOf(deriveImageKey(USER_KEY, SALT), capacity, frameBits);
+    const b = new Set(positionsOf(deriveImageKey(USER_KEY, OTHER_SALT), capacity, frameBits));
+    expect(a.filter((p) => b.has(p)).length).toBeLessThanOrEqual(8);
+    // Without per-image keys both images would use the very same slots.
+    expect(positionsOf(USER_KEY, capacity, frameBits)).toEqual(
+      positionsOf(USER_KEY, capacity, frameBits),
+    );
+  });
 });
 
 describe("hide and reveal with a per-image key", () => {

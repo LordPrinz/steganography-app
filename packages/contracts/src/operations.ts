@@ -4,6 +4,7 @@ import { ImageDetail, MAX_PAGE_SIZE } from "./images.ts";
 import { JobStatus } from "./jobs.ts";
 import { RawKey } from "./keys.ts";
 import { StegoMethod } from "./methods.ts";
+import { Placement, Receipt } from "./receipt.ts";
 import { LayerList, MAX_LAYERS, MethodSelection, MethodSelectionList } from "./selections.ts";
 
 /** Operations a user may have queued or running at once. */
@@ -17,7 +18,10 @@ export const EncodeRequest = z.strictObject({
   imageId: z.uuid(),
   /** One message per layer, each with its own method; the engine fixes the embedding order. */
   layers: LayerList,
-  /** The user's active key (ADR 10): the bits go to key-derived positions. Never stored, only handed to the worker. */
+  /**
+   * Legacy (ADR 10): the user's active key typed in, used as is. Without it, an account key with an envelope
+   * places the frame with a key of its own for this image (ADR 12). Never stored, only handed to the worker.
+   */
   key: RawKey.optional(),
 });
 export type EncodeRequest = z.infer<typeof EncodeRequest>;
@@ -30,21 +34,33 @@ export const DecodeRequest = z.strictObject({
    * selection). Every layer found is revealed.
    */
   method: z.union([z.literal("auto"), MethodSelection, MethodSelectionList]),
-  /** The user's active key, if the message was hidden with one; never stored, only handed to the worker. */
+  /**
+   * Legacy (ADR 10): the user's active key, if the message was hidden with it typed in. Never stored, only
+   * handed to the worker. An image the account key placed needs no key (ADR 12).
+   */
   key: RawKey.optional(),
+  /**
+   * An encode's receipt, for an image the app did not store (ADR 12). Used only when neither the image
+   * nor an image of the user with the same bytes records a placement.
+   */
+  receipt: Receipt.optional(),
 });
 export type DecodeRequest = z.infer<typeof DecodeRequest>;
 
 /** What the encode job reads from `operations.params`: the layers' methods in request order, no messages. */
 export const EncodeParams = z.object({
   layers: z.array(MethodSelection).min(1).max(MAX_LAYERS),
-  /** Set when the job hides with the user's key; the key itself travels through Redis only. */
+  /** Set when the job hides with a key; the key itself travels through Redis only. */
   keyed: z.literal(true).optional(),
+  /** With `keyed`: the account key version and salt the image key came from (ADR 12). */
+  placement: Placement.optional(),
 });
 export type EncodeParams = z.infer<typeof EncodeParams>;
 export const DecodeParams = DecodeRequest.pick({ method: true }).extend({
   keyed: z.literal(true).optional(),
+  placement: Placement.optional(),
 });
+export type DecodeParams = z.infer<typeof DecodeParams>;
 
 export const OperationType = z.enum(["encode", "decode", "experiment"]);
 export type OperationType = z.infer<typeof OperationType>;
@@ -65,6 +81,8 @@ export const EncodeResult = z.object({
   /** Null when a side is under 11 pixels, where SSIM is undefined. */
   ssim: z.number().nullable(),
   encodeMs: z.number().nonnegative(),
+  /** For an image placed with the account key: what decode needs to find its placement again (ADR 12). */
+  receipt: Receipt.optional(),
 });
 export type EncodeResult = z.infer<typeof EncodeResult>;
 

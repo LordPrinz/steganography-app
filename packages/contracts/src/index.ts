@@ -8,4 +8,5 @@ export * from "./jobs.ts";
 export * from "./keys.ts";
 export * from "./methods.ts";
 export * from "./operations.ts";
+export * from "./receipt.ts";
 export * from "./selections.ts";
