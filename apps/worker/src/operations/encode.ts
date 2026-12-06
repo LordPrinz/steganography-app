@@ -1,12 +1,19 @@
 import {
+  decodeSalt,
   EncodeParams,
   type EncodeResult,
   EXPERIMENT_MIN_SIDE,
+  encodeReceipt,
   MAX_IMAGES_PER_USER,
   MAX_PNG_BYTES,
   MAX_USER_IMAGE_BYTES,
 } from "@stego/contracts";
-import { type ImageRepository, JobError, type OperationRepository } from "@stego/db";
+import {
+  type ImageRepository,
+  JobError,
+  type OperationRepository,
+  type Placement,
+} from "@stego/db";
 import { capacityLayered, MAX_MESSAGE_BYTES, psnr, ssim } from "@stego/engine";
 import { encodePng } from "@stego/image-io";
 import { newImageKey, type ObjectStore } from "@stego/storage";
@@ -27,6 +34,7 @@ export function createEncodeHandler({ images, operations, storage }: EncodeDeps)
     operation: { id: string; user_id: string },
     stego: { width: number; height: number },
     png: Uint8Array,
+    placement: Placement | undefined,
   ): Promise<void> {
     const key = newImageKey(operation.user_id);
     await storage.put(key, png);
@@ -42,6 +50,8 @@ export function createEncodeHandler({ images, operations, storage }: EncodeDeps)
           height: stego.height,
           sizeBytes: png.byteLength,
           sha256: new Bun.CryptoHasher("sha256").update(png).digest("hex"),
+          // Lets decode find this image's key again without the user naming it (ADR 12).
+          ...(placement && { placement }),
         },
         { maxImages: MAX_IMAGES_PER_USER, maxBytes: MAX_USER_IMAGE_BYTES },
       );
@@ -64,6 +74,11 @@ export function createEncodeHandler({ images, operations, storage }: EncodeDeps)
   return async ({ operation }, context) => {
     const params = EncodeParams.safeParse(operation.params);
     if (!params.success) throw new JobError("invalid_params");
+    // The API drew the salt before queuing, so every attempt of this job records the same one.
+    const recorded = params.data.placement;
+    const salt = recorded && decodeSalt(recorded.salt);
+    if (recorded && (!params.data.keyed || !salt)) throw new JobError("invalid_params");
+    const placement = recorded && salt ? { keyId: recorded.keyId, salt } : undefined;
     const methods = buildMethods(
       params.data.layers,
       params.data.keyed ? await context.key() : undefined,
@@ -86,7 +101,7 @@ export function createEncodeHandler({ images, operations, storage }: EncodeDeps)
     // A retry after a crash between the steps below must not store a second image.
     const existing = await operations.findOwned(operation.user_id, operation.id);
     if (!existing?.result_image_id) {
-      await storeStego(operation, stego, png);
+      await storeStego(operation, stego, png, placement);
     }
 
     const available = capacityLayered(source.width, source.height, methods);
@@ -102,6 +117,7 @@ export function createEncodeHandler({ images, operations, storage }: EncodeDeps)
       ssim:
         Math.min(source.width, source.height) >= EXPERIMENT_MIN_SIDE ? ssim(source, stego) : null,
       encodeMs: Math.round(encodeMs),
+      ...(recorded && { receipt: encodeReceipt(recorded) }),
     };
     return result;
   };
