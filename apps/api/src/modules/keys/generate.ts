@@ -1,5 +1,5 @@
 const KEY_PREFIX = "sk_";
-const KEY_BYTES = 32;
+export const KEY_BYTES = 32;
 /** base64url of 32 bytes without padding. */
 const ENCODED_LENGTH = 43;
 

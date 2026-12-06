@@ -7,6 +7,11 @@ export const TEST_HANDOFF_ENCRYPTION_KEY = Buffer.from(
   Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + 0x5a) & 0xff),
 ).toString("base64");
 
+/** A second fixed key for tests, for the API's key envelope (ADR 12); never a deployment value. */
+export const TEST_KEY_ENCRYPTION_KEY = Buffer.from(
+  Uint8Array.from({ length: 32 }, (_, i) => (i * 11 + 0x21) & 0xff),
+).toString("base64");
+
 export const testHandoffCipher = (): HandoffCipher =>
   createHandoffCipher(TEST_HANDOFF_ENCRYPTION_KEY);
 

@@ -1,13 +1,26 @@
-import type { IssuedKey, KeyErrorCode, KeyStatus } from "@stego/contracts";
-import type { UserKeyRepository } from "@stego/db";
-import { generateKey, hashKey } from "./generate.ts";
+import type { IssuedKey, KeyErrorCode, KeyStatus, KeyVersion } from "@stego/contracts";
+import type { SealedKey, UserKeyRepository, UserKeyRow } from "@stego/db";
+import type { KeyEnvelope } from "./envelope.ts";
+import { decodeKey, generateKey, hashKey } from "./generate.ts";
 
 export type IssueOutcome = { status: "issued"; key: IssuedKey } | { status: "has_active" };
 export type RotateOutcome = { status: "rotated"; key: IssuedKey } | { status: "no_active" };
 export type VerifyOutcome = { ok: true; keyId: string } | { ok: false; error: KeyErrorCode };
+/**
+ * `no_account_key`: no key was named and the user has no active key with an envelope (none at all, or a
+ * legacy one). Encode then runs unkeyed, as before ADR 12.
+ */
+export type ResolveOutcome =
+  | { ok: true; keyId: string; key: Uint8Array }
+  | { ok: false; error: KeyErrorCode | "no_account_key" };
 
 export interface KeyServiceDeps {
   keys: UserKeyRepository;
+  /**
+   * Seals new keys so the API can use them for their owner (ADR 12). Without it keys are issued the legacy
+   * way, hash only, and `resolveAccountKey` finds none.
+   */
+  envelope?: KeyEnvelope;
   /** Fresh key material; replaceable so tests can force a hash collision. */
   generate?: typeof generateKey;
 }
@@ -15,21 +28,47 @@ export interface KeyServiceDeps {
 export interface KeyService {
   issue(userId: string): Promise<IssueOutcome>;
   rotate(userId: string): Promise<RotateOutcome>;
-  /** False when the user had no active key. */
+  /** False when the user had no active key. Wipes every envelope of the user either way (ADR 12). */
   revoke(userId: string): Promise<boolean>;
   status(userId: string): Promise<KeyStatus | null>;
+  /** Every version of the user's key, newest first, without key material. */
+  versions(userId: string): Promise<KeyVersion[]>;
   /** Checks a presented key against the user's own keys (owner-scoped); used by encode and decode (#57). */
   verifyUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
   /** Same verdict as `verifyUserKey` but leaves `last_used_at` alone: for "is this my key?" checks, not real use. */
   checkUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
+  /**
+   * The raw key of the user's active version, or of version `keyId`, opened from its envelope (ADR 12),
+   * and marks it used. Owner-scoped: another user's version is `key_invalid`, like an unknown one. A
+   * version whose envelope was wiped by a revoke is `key_revoked`. Throws when an envelope does not open
+   * (the key encryption key changed), which is a server fault, not the caller's.
+   */
+  resolveAccountKey(userId: string, keyId?: string): Promise<ResolveOutcome>;
 }
 
 /** Another key already stores the hash of 256 random bits: not a real collision, so one retry is plenty. */
 const HASH_TAKEN_ATTEMPTS = 2;
 
-export function createKeyService({ keys, generate = generateKey }: KeyServiceDeps): KeyService {
+function versionStatus(row: UserKeyRow): KeyVersion["status"] {
+  if (!row.revoked_at) return "active";
+  return row.wrapped_key ? "retired" : "revoked";
+}
+
+export function createKeyService({
+  keys,
+  envelope,
+  generate = generateKey,
+}: KeyServiceDeps): KeyService {
   function issued(raw: string, row: { fingerprint: string; created_at: Date }): IssuedKey {
     return { key: raw, fingerprint: row.fingerprint, createdAt: row.created_at.toISOString() };
+  }
+
+  /** The envelope of a new key, for a row id chosen here because it is part of the associated data. */
+  async function seal(userId: string, raw: string): Promise<SealedKey | undefined> {
+    if (!envelope) return undefined;
+    const id = crypto.randomUUID();
+    // generate() produced it, so it decodes.
+    return { id, wrappedKey: await envelope.wrap(userId, id, decodeKey(raw) as Uint8Array) };
   }
 
   async function check(userId: string, rawKey: string): Promise<VerifyOutcome> {
@@ -45,7 +84,7 @@ export function createKeyService({ keys, generate = generateKey }: KeyServiceDep
     async issue(userId) {
       for (let attempt = 0; attempt < HASH_TAKEN_ATTEMPTS; attempt++) {
         const { raw, hash } = generate();
-        const result = await keys.issue(userId, hash);
+        const result = await keys.issue(userId, hash, await seal(userId, raw));
         if (result.status === "issued") return { status: "issued", key: issued(raw, result.key) };
         if (result.status === "has_active") return result;
       }
@@ -55,7 +94,7 @@ export function createKeyService({ keys, generate = generateKey }: KeyServiceDep
     async rotate(userId) {
       for (let attempt = 0; attempt < HASH_TAKEN_ATTEMPTS; attempt++) {
         const { raw, hash } = generate();
-        const result = await keys.rotate(userId, hash);
+        const result = await keys.rotate(userId, hash, await seal(userId, raw));
         if (result.status === "rotated") return { status: "rotated", key: issued(raw, result.key) };
         if (result.status === "no_active") return result;
       }
@@ -76,12 +115,40 @@ export function createKeyService({ keys, generate = generateKey }: KeyServiceDep
       };
     },
 
+    async versions(userId) {
+      return (await keys.listByUser(userId)).map((row) => ({
+        id: row.id,
+        fingerprint: row.fingerprint,
+        status: versionStatus(row),
+        sealed: row.wrapped_key !== null,
+        createdAt: row.created_at.toISOString(),
+        lastUsedAt: row.last_used_at?.toISOString() ?? null,
+        rotatedFrom: row.rotated_from,
+      }));
+    },
+
     checkUserKey: check,
 
     async verifyUserKey(userId, rawKey) {
       const outcome = await check(userId, rawKey);
       if (outcome.ok) await keys.markUsed(outcome.keyId);
       return outcome;
+    },
+
+    async resolveAccountKey(userId, keyId) {
+      const row =
+        keyId === undefined
+          ? await keys.findActiveByUser(userId)
+          : await keys.findOwnedById(userId, keyId);
+      if (!row) return { ok: false, error: keyId === undefined ? "no_account_key" : "key_invalid" };
+      if (!row.wrapped_key || !envelope) {
+        if (keyId === undefined) return { ok: false, error: "no_account_key" };
+        return { ok: false, error: row.revoked_at ? "key_revoked" : "key_invalid" };
+      }
+      const key = await envelope.unwrap(userId, row.id, row.wrapped_key);
+      if (!key) throw new Error("A stored key envelope did not open; check KEY_ENCRYPTION_KEY");
+      await keys.markUsed(row.id);
+      return { ok: true, keyId: row.id, key };
     },
   };
 }

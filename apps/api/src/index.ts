@@ -17,6 +17,7 @@ import { createS3ObjectStore } from "@stego/storage";
 import { RedisClient } from "bun";
 import { createServer } from "./app.ts";
 import { loadEnv } from "./env.ts";
+import { createKeyEnvelope } from "./modules/keys/envelope.ts";
 
 const env = loadEnv();
 const redis = new RedisClient(env.REDIS_URL, { enableOfflineQueue: false });
@@ -42,6 +43,7 @@ const server = createServer({
   userKeys: createUserKeyRepository(db),
   jwtSecret: env.JWT_SECRET,
   handoffCipher: createHandoffCipher(env.HANDOFF_ENCRYPTION_KEY),
+  keyEnvelope: createKeyEnvelope(env.KEY_ENCRYPTION_KEY),
   appOrigin: env.APP_ORIGIN,
   trustedProxies: env.TRUSTED_PROXIES,
 });

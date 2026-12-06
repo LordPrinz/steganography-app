@@ -6,9 +6,10 @@ import {
   createMemoryUserRepository,
 } from "@stego/db/testing";
 import { createMemoryStore, createMemoryWake } from "@stego/kv";
-import { testHandoffCipher } from "@stego/kv/testing";
+import { TEST_KEY_ENCRYPTION_KEY, testHandoffCipher } from "@stego/kv/testing";
 import { createMemoryObjectStore } from "@stego/storage";
 import type { ServerDeps } from "../app.ts";
+import { createKeyEnvelope } from "../modules/keys/envelope.ts";
 
 export const TEST_ORIGIN = "http://localhost:3000";
 export const TEST_JWT_SECRET = "test-secret-that-is-at-least-32-chars";
@@ -28,6 +29,7 @@ export function testServerDeps(overrides: Partial<ServerDeps> = {}): ServerDeps 
     userKeys: createMemoryUserKeyRepository(),
     jwtSecret: TEST_JWT_SECRET,
     handoffCipher: testHandoffCipher(),
+    keyEnvelope: createKeyEnvelope(TEST_KEY_ENCRYPTION_KEY),
     appOrigin: TEST_ORIGIN,
     trustedProxies: new Set(),
     ...overrides,
