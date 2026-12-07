@@ -32,8 +32,8 @@ describe("keyRefusalMessage", () => {
     expect(keyRefusalMessage(error(404, "not_found"))).toBeNull();
   });
 
-  test("the revoked text says the key no longer works", () => {
-    expect(KEY_REVOKED_MESSAGE).toContain("no longer works");
+  test("the revoked text says the key was revoked", () => {
+    expect(KEY_REVOKED_MESSAGE).toContain("revoked");
   });
 });
 

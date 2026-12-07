@@ -1,7 +1,10 @@
 import {
   AUTO_SELECTIONS,
   DEFAULT_SCENARIOS,
+  type DecodeParams,
   type DecodeRequest,
+  decodeReceipt,
+  decodeSalt,
   type EncodeParams,
   type EncodeRequest,
   EXPERIMENT_MAX_PIXELS,
@@ -9,6 +12,7 @@ import {
   type Experiment,
   type ExperimentParams,
   type ExperimentRequest,
+  encodeSalt,
   type ImageDetail,
   type KeyErrorCode,
   type ListOperationsQuery,
@@ -23,6 +27,8 @@ import {
   OperationResultSummary,
   OperationSummary,
   OperationType,
+  PLACEMENT_SALT_BYTES,
+  type Placement,
   StegoMethod,
 } from "@stego/contracts";
 import type {
@@ -32,7 +38,7 @@ import type {
   OperationRepository,
   OperationView,
 } from "@stego/db";
-import { capacityLayered, createMethod, MAX_MESSAGE_BYTES } from "@stego/engine";
+import { capacityLayered, createMethod, deriveImageKey, MAX_MESSAGE_BYTES } from "@stego/engine";
 import type { KeyValueStore, MessageHandoff, ProgressStore, WakePublisher } from "@stego/kv";
 import { z } from "zod";
 import { encodeCursor } from "../../lib/cursor.ts";
@@ -73,6 +79,11 @@ export class KeyRejectedError extends Error {
   constructor(readonly code: KeyErrorCode) {
     super("The key was not accepted");
   }
+}
+
+/** Encode found no account key while the service requires one (ADR 12, off by default). */
+export class AccountKeyRequiredError extends Error {
+  override readonly name = "AccountKeyRequiredError";
 }
 
 /** The image is larger than an experiment accepts. */
@@ -149,15 +160,20 @@ export interface OperationService {
 
 export interface OperationServiceDeps {
   operations: OperationRepository;
-  images: Pick<ImageRepository, "findOwned">;
+  images: Pick<ImageRepository, "findOwned" | "findPlacementBySha">;
   /** Presigns the result image after checking the user owns it. */
   imageUrls: Pick<ImageService, "get">;
   handoff: Pick<
     MessageHandoff,
     "putMessages" | "putKey" | "deleteMessage" | "getRevealed" | "deleteRevealed"
   >;
-  /** Checks a presented key against the user's active key (ADR 10). */
-  keys: Pick<KeyService, "verifyUserKey">;
+  /** Checks a presented key (ADR 10) and opens the account key (ADR 12). */
+  keys: Pick<KeyService, "verifyUserKey" | "resolveAccountKey">;
+  /**
+   * Refuse an encode without a key when the user has no account key, instead of hiding unkeyed
+   * (`AccountKeyRequiredError`). Off by default (ADR 12).
+   */
+  requireAccountKey?: boolean;
   /** Told after each new job committed, so an idle worker picks it up without waiting for its poll. */
   wake: WakePublisher;
   /** Caches finished operations for polling. */
@@ -227,6 +243,7 @@ export function createOperationService({
   imageUrls,
   handoff,
   keys,
+  requireAccountKey = false,
   wake,
   kv,
   progress,
@@ -274,6 +291,45 @@ export function createOperationService({
     if (!verified.ok) throw new KeyRejectedError(verified.error);
     // verifyUserKey accepted it, so it decodes.
     return decodeKey(rawKey) as Uint8Array;
+  }
+
+  /**
+   * The image key for `placement`, from the user's own key version it names (ADR 12). Throws
+   * `KeyRejectedError`: `key_invalid` when the version is not the user's, `key_revoked` after a revoke.
+   */
+  async function imageKey(userId: string, placement: Placement): Promise<Uint8Array> {
+    const salt = decodeSalt(placement.salt);
+    if (!salt) throw new KeyRejectedError("key_invalid");
+    const resolved = await keys.resolveAccountKey(userId, placement.keyId);
+    if (!resolved.ok) {
+      throw new KeyRejectedError(resolved.error === "key_revoked" ? "key_revoked" : "key_invalid");
+    }
+    try {
+      return deriveImageKey(resolved.key, salt);
+    } finally {
+      resolved.key.fill(0);
+    }
+  }
+
+  /**
+   * Where a decode's frame was placed (ADR 12), in this order: the image's own row, the newest image of
+   * the user with the same bytes, the receipt. Null when none says, so the decode runs as before.
+   */
+  async function findPlacement(
+    userId: string,
+    image: { sha256: string; placement_salt: Uint8Array | null; placement_key_id: string | null },
+    receipt: string | undefined,
+  ): Promise<Placement | null> {
+    if (image.placement_salt && image.placement_key_id) {
+      return { keyId: image.placement_key_id, salt: encodeSalt(image.placement_salt) };
+    }
+    const copy = await images.findPlacementBySha(userId, image.sha256);
+    if (copy) return { keyId: copy.keyId, salt: encodeSalt(copy.salt) };
+    if (receipt === undefined) return null;
+    // A receipt the contract accepts but this build cannot read names no key of the user.
+    const placement = decodeReceipt(receipt);
+    if (!placement) throw new KeyRejectedError("key_invalid");
+    return placement;
   }
 
   // The message and the key go to Redis first, so a worker that claims the job right away finds it. If the
@@ -366,13 +422,31 @@ export function createOperationService({
 
   return {
     async encode(userId, { imageId, layers, key }) {
-      const keyBytes = await checkedKey(userId, key);
+      let keyBytes = await checkedKey(userId, key);
       const image = await ownedImage(userId, imageId);
       const selections = layers.map(({ method }) => method);
       checkLayerCapacity(image, layers, true);
+      // No typed key: the account key places the frame with a key of this image's own (ADR 12). The salt is
+      // drawn once here and stored in params, so a retried job hides at the same positions.
+      let placement: Placement | undefined;
+      if (keyBytes === null) {
+        const account = await keys.resolveAccountKey(userId);
+        if (account.ok) {
+          const salt = crypto.getRandomValues(new Uint8Array(PLACEMENT_SALT_BYTES));
+          placement = { keyId: account.keyId, salt: encodeSalt(salt) };
+          try {
+            keyBytes = deriveImageKey(account.key, salt);
+          } finally {
+            account.key.fill(0);
+          }
+        } else if (requireAccountKey) {
+          throw new AccountKeyRequiredError("An account key is required to encode");
+        }
+      }
       const params: EncodeParams = {
         layers: selections,
         ...(keyBytes && { keyed: true as const }),
+        ...(placement && { placement }),
       };
       return enqueue(
         {
@@ -388,11 +462,19 @@ export function createOperationService({
       );
     },
 
-    async decode(userId, { imageId, method, key }) {
-      const keyBytes = await checkedKey(userId, key);
+    async decode(userId, { imageId, method, key, receipt }) {
+      const typedKey = await checkedKey(userId, key);
       const image = await ownedImage(userId, imageId, { allowVariant: true });
       const selections = method === "auto" ? [] : Array.isArray(method) ? method : [method];
       for (const selection of selections) buildMethod(selection);
+      // A recorded placement wins over a typed key: the image was hidden with the account key (ADR 12).
+      const placement = await findPlacement(userId, image, receipt);
+      const keyBytes = placement ? await imageKey(userId, placement) : typedKey;
+      const params: DecodeParams = {
+        method,
+        ...(keyBytes && { keyed: true as const }),
+        ...(placement && { placement }),
+      };
       return enqueue(
         {
           userId,
@@ -400,7 +482,7 @@ export function createOperationService({
           // Several methods (a layered decode) have no single one and show as "auto", like a layered encode.
           method: selections.length === 1 ? (selections[0]?.id ?? null) : null,
           sourceImageId: image.id,
-          params: { method, ...(keyBytes && { keyed: true as const }) },
+          params,
         },
         undefined,
         keyBytes,

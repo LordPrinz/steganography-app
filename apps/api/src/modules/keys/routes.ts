@@ -1,4 +1,9 @@
-import { type IssuedKey, type KeyStatus, KeyVerifyRequest } from "@stego/contracts";
+import {
+  type IssuedKey,
+  type KeyStatus,
+  KeyVerifyRequest,
+  type KeyVersionList,
+} from "@stego/contracts";
 import type { KeyValueStore } from "@stego/kv";
 import type { BunRequest } from "bun";
 import { HttpError, json, parseBody } from "../../lib/http.ts";
@@ -34,6 +39,15 @@ export function keyRoutes({ keys, kv, requireUser }: KeyRoutesDeps) {
 
   return {
     "/keys": {
+      // Every version with its status (ADR 12); fingerprints and dates only, never key material.
+      GET: async (req: BunRequest): Promise<Response> => {
+        const user = await requireUser(req);
+        return json<KeyVersionList>(
+          { versions: await keys.versions(user.id) },
+          { headers: NO_STORE },
+        );
+      },
+
       POST: async (req: BunRequest): Promise<Response> => {
         const user = await requireUser(req);
         await enforce(() => changeLimiter.hit(user.id));
@@ -78,6 +92,8 @@ export function keyRoutes({ keys, kv, requireUser }: KeyRoutesDeps) {
         return json<KeyStatus>(status, { headers: NO_STORE });
       },
 
+      // Revoke is the hard cutoff (ADR 12): the active key stops working and every version's envelope is
+      // wiped, so no image of the account can be decoded through the app any more.
       DELETE: async (req: BunRequest): Promise<Response> => {
         const user = await requireUser(req);
         await enforce(() => changeLimiter.hit(user.id));

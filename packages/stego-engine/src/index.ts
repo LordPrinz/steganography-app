@@ -13,6 +13,7 @@ export { type ErrorCorrectingCode, withErrorCorrection } from "./ecc/code.ts";
 export { hamming74 } from "./ecc/hamming74.ts";
 export { type RepetitionParams, repetition } from "./ecc/repetition.ts";
 export { CoverUnsuitableError } from "./errors.ts";
+export { deriveImageKey, PLACEMENT_SALT_BYTES } from "./keyed/derive.ts";
 export { InvalidKeyError, keyed } from "./keyed/keyed.ts";
 export {
   capacityLayered,

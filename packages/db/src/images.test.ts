@@ -8,6 +8,7 @@ import {
 } from "./images.ts";
 import { createMemoryImageRepository, createTestDatabase } from "./testing/index.ts";
 import type { ImageRow } from "./types.ts";
+import { createUserKeyRepository } from "./user-keys.ts";
 
 // Shared contract: the Postgres repository and the in-memory fake the API tests use must agree.
 // The Postgres run needs TEST_DATABASE_URL.
@@ -26,6 +27,8 @@ interface Backend {
   images: ImageRepository;
   /** A user the images can belong to (Postgres enforces the foreign key). */
   newUser(): Promise<string>;
+  /** A key version of the user, for a placement (Postgres enforces the foreign key). */
+  newKeyId(userId: string): Promise<string>;
 }
 
 const backends: [string, () => Promise<Backend>][] = [
@@ -34,11 +37,13 @@ const backends: [string, () => Promise<Backend>][] = [
     async () => ({
       images: createMemoryImageRepository(),
       newUser: async () => crypto.randomUUID(),
+      newKeyId: async () => crypto.randomUUID(),
     }),
   ],
 ];
 if (sql) {
   const users = createUserRepository(sql);
+  const keys = createUserKeyRepository(sql);
   backends.push([
     "postgres",
     async () => {
@@ -48,6 +53,12 @@ if (sql) {
         newUser: async () => {
           const user = await users.create(`${crypto.randomUUID()}@test.local`, "x");
           return (user as { id: string }).id;
+        },
+        newKeyId: async (userId) => {
+          const hash = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+          const issued = await keys.issue(userId, hash);
+          if (issued.status !== "issued") throw new Error(issued.status);
+          return issued.key.id;
         },
       };
     },
@@ -106,7 +117,42 @@ describe.each(backends)("image repository (%s)", (_name, make) => {
       sha256: "a".repeat(64),
     });
     expect(row.created_at).toBeInstanceOf(Date);
+    expect(row.placement_salt).toBeNull();
+    expect(row.placement_key_id).toBeNull();
     expect(await images.findOwned(userId, row.id)).toEqual(row);
+  });
+
+  test("a stego image keeps its placement, and findPlacementBySha finds it for the owner only", async () => {
+    const userId = await backend.newUser();
+    const other = await backend.newUser();
+    const keyId = await backend.newKeyId(userId);
+    const salt = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+    const sha256 = "b".repeat(64);
+    const row = await add(
+      images,
+      userId,
+      newImage(userId, { kind: "stego", sha256, placement: { keyId, salt } }),
+    );
+    expect(row.placement_key_id).toBe(keyId);
+    expect(row.placement_salt).toEqual(salt);
+    expect((await images.findOwned(userId, row.id))?.placement_salt).toEqual(salt);
+
+    expect(await images.findPlacementBySha(userId, sha256)).toEqual({ keyId, salt });
+    expect(await images.findPlacementBySha(other, sha256)).toBeNull();
+    expect(await images.findPlacementBySha(userId, "c".repeat(64))).toBeNull();
+    // An original with the same bytes has no placement of its own; the stego row still answers.
+    await add(images, userId, newImage(userId, { sha256 }));
+    expect(await images.findPlacementBySha(userId, sha256)).toEqual({ keyId, salt });
+
+    // The newest placement wins when the same bytes were stored twice.
+    await sleep();
+    const newerSalt = Uint8Array.from({ length: 16 }, (_, i) => 100 + i);
+    await add(
+      images,
+      userId,
+      newImage(userId, { kind: "stego", sha256, placement: { keyId, salt: newerSalt } }),
+    );
+    expect(await images.findPlacementBySha(userId, sha256)).toEqual({ keyId, salt: newerSalt });
   });
 
   test("findOwned and deleteOwned never see another user's image", async () => {
@@ -353,5 +399,46 @@ describe.skipIf(!sql)("images table", () => {
       SELECT indexname FROM pg_indexes WHERE tablename = 'images' AND schemaname = current_schema()
     `;
     expect(rows.map((r) => r.indexname)).toContain("images_user_gallery_idx");
+    expect(rows.map((r) => r.indexname)).toContain("images_user_sha256_placement_idx");
+  });
+
+  test("a placement needs a 16-byte salt, and an envelope is 60 bytes", async () => {
+    const db = sql as NonNullable<typeof sql>;
+    await db`TRUNCATE users CASCADE`;
+    const user = await createUserRepository(db).create("salt@test.local", "x");
+    const userId = (user as { id: string }).id;
+    const keys = createUserKeyRepository(db);
+    const issued = await keys.issue(userId, "d".repeat(64));
+    const keyId = issued.status === "issued" ? issued.key.id : "";
+    const images = createImageRepository(db);
+    const stego = (salt: Uint8Array, id: string | null = keyId) =>
+      db`
+        INSERT INTO images (user_id, kind, storage_key, format, width, height, size_bytes, sha256,
+                            placement_key_id, placement_salt)
+        VALUES (${userId}, 'stego', ${crypto.randomUUID()}, 'png', 1, 1, 1, ${"e".repeat(64)}, ${id}, ${salt})
+      `;
+    await expect(stego(new Uint8Array(15))).rejects.toThrow();
+    await expect(stego(new Uint8Array(17))).rejects.toThrow();
+    await stego(new Uint8Array(16));
+    // A salt can outlive its key row (SET NULL), but a key id never comes without a salt.
+    await expect(
+      db`
+        INSERT INTO images (user_id, kind, storage_key, format, width, height, size_bytes, sha256, placement_key_id)
+        VALUES (${userId}, 'stego', ${crypto.randomUUID()}, 'png', 1, 1, 1, ${"e".repeat(64)}, ${keyId})
+      `,
+    ).rejects.toThrow();
+    await expect(
+      keys.issue(
+        await createUserRepository(db)
+          .create("w@test.local", "x")
+          .then((u) => (u as { id: string }).id),
+        "f".repeat(64),
+        {
+          id: crypto.randomUUID(),
+          wrappedKey: new Uint8Array(59),
+        },
+      ),
+    ).rejects.toThrow();
+    expect(await images.findPlacementBySha(userId, "e".repeat(64))).not.toBeNull();
   });
 });

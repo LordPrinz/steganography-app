@@ -32,10 +32,11 @@ export function KeyCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{step}. Stego key</CardTitle>
+        <CardTitle>{step}. Legacy key</CardTitle>
         <CardDescription>
-          Optional. Use your key to {verb} a message that only you can{" "}
-          {verb === "hide" ? "read" : "find"}.{" "}
+          Optional. Your account key is used automatically, so you can leave this empty. Type a key
+          only for an image {verb === "hide" ? "you want to hide with" : "hidden with"} a key issued
+          before account keys.{" "}
           <Link href="/key" className="font-medium text-foreground underline underline-offset-4">
             Manage your key
           </Link>
@@ -51,10 +52,11 @@ export function KeyCard({
           onBlur={draft.markTouched}
           error={error ?? draft.formatError}
           readOnly={disabled}
+          label="Legacy key"
           hint={
             verb === "hide"
-              ? "Leave empty to hide the message without a key."
-              : "Needed only if the message was hidden with a key. A message hidden with an older key cannot be revealed."
+              ? "Leave empty to use your account key (or no key, if you have none)."
+              : "Leave empty to use your account key. Images hidden with older versions of it still decode."
           }
         />
       </CardContent>

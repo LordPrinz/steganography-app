@@ -45,8 +45,7 @@ export function KeyField({
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>
-        {label}
-        <span className="font-normal text-muted-foreground">(optional)</span>
+        {label} <span className="font-normal text-muted-foreground">(optional)</span>
       </Label>
       <div className="relative">
         <Input

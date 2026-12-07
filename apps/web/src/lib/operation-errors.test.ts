@@ -71,7 +71,7 @@ describe("key errors", () => {
       "not valid for your account",
     );
     expect(requestErrorMessage(new ApiRequestError(403, "key_revoked", "api text"))).toContain(
-      "revoked or rotated",
+      "was revoked",
     );
   });
 

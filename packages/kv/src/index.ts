@@ -1,3 +1,4 @@
+export { AEAD_OVERHEAD_BYTES, type Aead, createAead, isAeadKey } from "./aead.ts";
 export {
   createHandoffCipher,
   HANDOFF_KEY_MESSAGE,

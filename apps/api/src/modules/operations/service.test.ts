@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { AUTO_SELECTIONS, type ImageDetail, MethodSelection } from "@stego/contracts";
+import {
+  AUTO_SELECTIONS,
+  decodeReceipt,
+  decodeSalt,
+  EncodeParams,
+  encodeReceipt,
+  type ImageDetail,
+  MethodSelection,
+} from "@stego/contracts";
 import type {
   ImageRow,
   NewOperation,
@@ -8,12 +16,15 @@ import type {
   OperationView,
 } from "@stego/db";
 import { createMemoryUserKeyRepository } from "@stego/db/testing";
-import { createMethod } from "@stego/engine";
+import { createMethod, deriveImageKey } from "@stego/engine";
 import { createMemoryStore, createProgressStore, type KeyValueStore } from "@stego/kv";
-import { createTestMessageHandoff } from "@stego/kv/testing";
+import { createTestMessageHandoff, TEST_KEY_ENCRYPTION_KEY } from "@stego/kv/testing";
 import type { ImageService } from "../images/service.ts";
+import { createKeyEnvelope } from "../keys/envelope.ts";
+import { decodeKey } from "../keys/generate.ts";
 import { createKeyService } from "../keys/service.ts";
 import {
+  AccountKeyRequiredError,
   createOperationService,
   ExperimentImageTooLargeError,
   ExperimentImageTooSmallError,
@@ -30,7 +41,10 @@ const USER = crypto.randomUUID();
 const OTHER = crypto.randomUUID();
 const IMAGE_ID = crypto.randomUUID();
 const silent = { error: () => {} };
-const allowKeys = { verifyUserKey: async () => ({ ok: true as const, keyId: "k" }) };
+const allowKeys = {
+  verifyUserKey: async () => ({ ok: true as const, keyId: "k" }),
+  resolveAccountKey: async () => ({ ok: false as const, error: "no_account_key" as const }),
+};
 
 const image = { id: IMAGE_ID, user_id: USER, width: 64, height: 64 } as ImageRow;
 
@@ -62,6 +76,8 @@ function setup({
   source = image,
   now = undefined as (() => number) | undefined,
   keys = allowKeys as OperationServiceDeps["keys"],
+  findPlacementBySha = (async () => null) as OperationServiceDeps["images"]["findPlacementBySha"],
+  requireAccountKey = false,
 } = {}) {
   const events: string[] = [];
   const created: NewOperation[] = [];
@@ -91,10 +107,12 @@ function setup({
     operations,
     images: {
       findOwned: async (userId, id) => (userId === USER && id === IMAGE_ID ? source : null),
+      findPlacementBySha,
     },
     imageUrls,
     handoff: createTestMessageHandoff(kv),
     keys,
+    requireAccountKey,
     wake: { notify: async () => void events.push("notify") },
     kv,
     progress: createProgressStore(kv),
@@ -370,7 +388,7 @@ describe("experiment", () => {
     const { service } = setup();
     const huge = createOperationService({
       operations: {} as OperationRepository,
-      images: { findOwned: async () => big },
+      images: { findOwned: async () => big, findPlacementBySha: async () => null },
       imageUrls: { get: async () => null },
       handoff: createTestMessageHandoff(createMemoryStore()),
       keys: allowKeys,
@@ -404,7 +422,7 @@ describe("experiment", () => {
           return view({ id: op.id });
         },
       } as unknown as OperationRepository,
-      images: { findOwned: async () => image },
+      images: { findOwned: async () => image, findPlacementBySha: async () => null },
       imageUrls: { get: async () => null },
       handoff: createTestMessageHandoff(createMemoryStore()),
       keys: allowKeys,
@@ -672,5 +690,211 @@ describe("keyed operations", () => {
       ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto", key: raw }),
     ).rejects.toBeInstanceOf(TooManyActiveOperationsError);
     expect(await ctx.kv.get(`op:${(ctx.created[0] as NewOperation).id}:key`)).toBeNull();
+  });
+});
+
+describe("account key placement (ADR 12)", () => {
+  const lsbLayer = (message = "secret") => [
+    { method: MethodSelection.parse({ id: "lsb" }), message },
+  ];
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+
+  async function withAccountKey() {
+    const repo = createMemoryUserKeyRepository();
+    const keyService = createKeyService({
+      keys: repo,
+      envelope: createKeyEnvelope(TEST_KEY_ENCRYPTION_KEY),
+    });
+    const issued = await keyService.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const keyId = (await repo.findActiveByUser(USER))?.id as string;
+    return {
+      keyService,
+      repo,
+      keyId,
+      raw: issued.key.key,
+      userKey: decodeKey(issued.key.key) as Uint8Array,
+    };
+  }
+
+  test("encode without a key uses the account key with a fresh salt; only the image key reaches Redis", async () => {
+    const { keyService, keyId, raw, userKey } = await withAccountKey();
+    const ctx = setup({ keys: keyService });
+    const first = await ctx.service.encode(USER, { imageId: IMAGE_ID, layers: lsbLayer() });
+    const second = await ctx.service.encode(USER, { imageId: IMAGE_ID, layers: lsbLayer() });
+
+    const params = ctx.created.map((op) => EncodeParams.parse(op.params));
+    expect(params[0]).toMatchObject({ keyed: true, placement: { keyId } });
+    const [saltA, saltB] = params.map((p) => decodeSalt(p.placement?.salt ?? "") as Uint8Array);
+    expect(saltA).toHaveLength(16);
+    expect(b64(saltA as Uint8Array)).not.toBe(b64(saltB as Uint8Array));
+
+    const handedA = await ctx.handoff.getKey(first.id);
+    expect(handedA).toEqual(deriveImageKey(userKey, saltA as Uint8Array));
+    expect(await ctx.handoff.getKey(second.id)).toEqual(
+      deriveImageKey(userKey, saltB as Uint8Array),
+    );
+    expect(b64(handedA as Uint8Array)).not.toBe(b64(userKey));
+
+    // Neither the user key nor an image key is in what Postgres gets.
+    const stored = JSON.stringify(ctx.created);
+    for (const secret of [raw.slice(3), b64(userKey), b64(handedA as Uint8Array)]) {
+      expect(stored).not.toContain(secret);
+      expect(stored).not.toContain(Buffer.from(secret, "base64url").toString("hex"));
+    }
+  });
+
+  test("a typed key keeps the legacy path: the raw key, no placement", async () => {
+    const { keyService, raw, userKey } = await withAccountKey();
+    const ctx = setup({ keys: keyService });
+    const accepted = await ctx.service.encode(USER, {
+      imageId: IMAGE_ID,
+      layers: lsbLayer(),
+      key: raw,
+    });
+    expect(ctx.created[0]?.params).toEqual({
+      layers: [MethodSelection.parse({ id: "lsb" })],
+      keyed: true,
+    });
+    expect(await ctx.handoff.getKey(accepted.id)).toEqual(userKey);
+  });
+
+  test("without an account key, encode runs unkeyed unless the flag requires one", async () => {
+    const legacy = createKeyService({ keys: createMemoryUserKeyRepository() });
+    await legacy.issue(USER);
+    const ctx = setup({ keys: legacy });
+    const accepted = await ctx.service.encode(USER, { imageId: IMAGE_ID, layers: lsbLayer() });
+    expect(ctx.created[0]?.params).toEqual({ layers: [MethodSelection.parse({ id: "lsb" })] });
+    expect(await ctx.handoff.getKey(accepted.id)).toBeNull();
+
+    const strict = setup({ keys: legacy, requireAccountKey: true });
+    await expect(
+      strict.service.encode(USER, { imageId: IMAGE_ID, layers: lsbLayer() }),
+    ).rejects.toBeInstanceOf(AccountKeyRequiredError);
+    expect(strict.created).toEqual([]);
+  });
+
+  const salt = Uint8Array.from({ length: 16 }, (_, i) => i * 3);
+
+  test("decode takes the placement from the image row, then a copy with the same bytes, then a receipt", async () => {
+    const { keyService, keyId, userKey } = await withAccountKey();
+    const expected = deriveImageKey(userKey, salt);
+    const placed = {
+      ...image,
+      sha256: "s",
+      placement_salt: salt,
+      placement_key_id: keyId,
+    } as ImageRow;
+    const plain = {
+      ...image,
+      sha256: "s",
+      placement_salt: null,
+      placement_key_id: null,
+    } as ImageRow;
+
+    const fromRow = setup({ keys: keyService, source: placed });
+    const a = await fromRow.service.decode(USER, { imageId: IMAGE_ID, method: "auto" });
+    expect(await fromRow.handoff.getKey(a.id)).toEqual(expected);
+    expect(fromRow.created[0]?.params).toEqual({
+      method: "auto",
+      keyed: true,
+      placement: { keyId, salt: b64(salt) },
+    });
+
+    const fromCopy = setup({
+      keys: keyService,
+      source: plain,
+      findPlacementBySha: async (userId, sha) =>
+        userId === USER && sha === "s" ? { keyId, salt } : null,
+    });
+    const b = await fromCopy.service.decode(USER, { imageId: IMAGE_ID, method: "auto" });
+    expect(await fromCopy.handoff.getKey(b.id)).toEqual(expected);
+
+    const fromReceipt = setup({ keys: keyService, source: plain });
+    const receipt = encodeReceipt({ keyId, salt: b64(salt) });
+    const c = await fromReceipt.service.decode(USER, {
+      imageId: IMAGE_ID,
+      method: "auto",
+      receipt,
+    });
+    expect(await fromReceipt.handoff.getKey(c.id)).toEqual(expected);
+
+    // Nothing recorded and no receipt: unkeyed, like a clean image.
+    const none = setup({ keys: keyService, source: plain });
+    const d = await none.service.decode(USER, { imageId: IMAGE_ID, method: "auto" });
+    expect(await none.handoff.getKey(d.id)).toBeNull();
+    expect(none.created[0]?.params).toEqual({ method: "auto" });
+  });
+
+  test("a recorded placement wins over a typed key", async () => {
+    const { keyService, keyId, raw, userKey } = await withAccountKey();
+    const placed = { ...image, placement_salt: salt, placement_key_id: keyId } as ImageRow;
+    const ctx = setup({ keys: keyService, source: placed });
+    const accepted = await ctx.service.decode(USER, {
+      imageId: IMAGE_ID,
+      method: "auto",
+      key: raw,
+    });
+    expect(await ctx.handoff.getKey(accepted.id)).toEqual(deriveImageKey(userKey, salt));
+  });
+
+  test("another user's receipt is key_invalid, a revoked one key_revoked, and nothing is queued", async () => {
+    const { keyService, keyId } = await withAccountKey();
+    const plain = { ...image, placement_salt: null, placement_key_id: null } as ImageRow;
+    const receipt = encodeReceipt({ keyId, salt: b64(salt) });
+
+    // OTHER has an account key of their own; USER's receipt still names nothing of theirs.
+    await keyService.issue(OTHER);
+    const ctx = setup({ keys: keyService, source: { ...plain, user_id: OTHER } as ImageRow });
+    const otherCtx = createOperationService({
+      operations: {} as OperationRepository,
+      images: {
+        findOwned: async () => ({ ...plain, user_id: OTHER }) as ImageRow,
+        findPlacementBySha: async () => null,
+      },
+      imageUrls: { get: async () => null },
+      handoff: createTestMessageHandoff(createMemoryStore()),
+      keys: keyService,
+      wake: { notify: async () => {} },
+      kv: createMemoryStore(),
+      progress: createProgressStore(createMemoryStore()),
+      log: silent,
+    });
+    await expect(
+      otherCtx.decode(OTHER, { imageId: IMAGE_ID, method: "auto", receipt }),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+    const unknown = encodeReceipt({ keyId: crypto.randomUUID(), salt: b64(salt) });
+    const own = setup({ keys: keyService, source: plain });
+    await expect(
+      own.service.decode(USER, { imageId: IMAGE_ID, method: "auto", receipt: unknown }),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+
+    // A receipt of a format this build does not read is refused the same way.
+    const raw = Buffer.from(receipt.slice(3), "base64url");
+    raw[0] = 9;
+    await expect(
+      own.service.decode(USER, {
+        imageId: IMAGE_ID,
+        method: "auto",
+        receipt: `rc_${raw.toString("base64url")}`,
+      }),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+
+    await keyService.revoke(USER);
+    await expect(
+      own.service.decode(USER, { imageId: IMAGE_ID, method: "auto", receipt }),
+    ).rejects.toMatchObject({ code: "key_revoked" });
+    expect(own.created).toEqual([]);
+    expect(ctx.created).toEqual([]);
+    expect(decodeReceipt(receipt)?.keyId).toBe(keyId);
+  });
+
+  test("after a rotation the old version's images still decode", async () => {
+    const { keyService, keyId, userKey } = await withAccountKey();
+    await keyService.rotate(USER);
+    const placed = { ...image, placement_salt: salt, placement_key_id: keyId } as ImageRow;
+    const ctx = setup({ keys: keyService, source: placed });
+    const accepted = await ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto" });
+    expect(await ctx.handoff.getKey(accepted.id)).toEqual(deriveImageKey(userKey, salt));
   });
 });

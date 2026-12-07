@@ -33,7 +33,8 @@ services:
 
   api:
     <<: *image
-    env_file: .env
+    # api.env holds what only the API may read (KEY_ENCRYPTION_KEY, ADR 12); the worker gets .env alone.
+    env_file: [.env, api.env]
     environment:
       # The web container's address, the same value that fixes its IP below, so the two cannot drift apart.
       TRUSTED_PROXIES: ${WEB_IPV4:-172.28.0.10}

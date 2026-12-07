@@ -209,6 +209,7 @@ jobs:
           DATABASE_URL=postgres://stego:stego@localhost:5432/stego
           JWT_SECRET=$(openssl rand -base64 48)
           HANDOFF_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          KEY_ENCRYPTION_KEY=$(openssl rand -base64 32)
           APP_ORIGIN=http://localhost:3000
           TRUSTED_PROXIES=127.0.0.1,::1
           REDIS_URL=redis://localhost:6379/0

@@ -1,12 +1,13 @@
 "use client";
 
-import type { IssuedKey } from "@stego/contracts";
+import type { IssuedKey, KeyVersion } from "@stego/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Loader2, RefreshCw, ShieldOff } from "lucide-react";
 import { useState } from "react";
 import { useStegoKey } from "@/components/keys/key-provider.tsx";
 import { KeyReveal } from "@/components/keys/key-reveal.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import {
   Card,
@@ -18,26 +19,28 @@ import {
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import {
   fetchKeyStatus,
+  fetchKeyVersions,
   issueKey,
   KEY_STATUS_QUERY_KEY,
+  KEY_VERSIONS_QUERY_KEY,
   revokeKey,
   rotateKey,
 } from "@/lib/key-api.ts";
 import { keyRequestErrorMessage } from "@/lib/key-errors.ts";
-import { formatDateTime } from "@/lib/key-format.ts";
+import { formatDateTime, keyVersionLabel } from "@/lib/key-format.ts";
 
 type Confirming = "rotate" | "revoke" | null;
 
 const CONFIRM_COPY = {
   rotate: {
     title: "Rotate your key?",
-    body: "The new key replaces the current one right away. Images hidden with the current key can no longer be decoded in this app, even if you still have the old key. Re-encode the ones you need before you rotate.",
+    body: "A new key version replaces the current one for new images. Images hidden with older versions keep decoding automatically.",
     action: "Rotate key",
     pending: "Rotating…",
   },
   revoke: {
     title: "Revoke your key?",
-    body: "The key stops working right away. Images hidden with it can no longer be decoded in this app. You can create a new key afterwards, but it will not open those images.",
+    body: "This is a hard cutoff. Every version of your key stops working, so no image you hid with any of them can be decoded in this app any more. A new key will not open those images.",
     action: "Revoke key",
     pending: "Revoking…",
   },
@@ -59,6 +62,7 @@ export function KeyManager() {
   // the mutation's `data` or in the query cache.
   function accept(issued: IssuedKey, heading: string) {
     setKey(issued.key);
+    void queryClient.invalidateQueries({ queryKey: KEY_VERSIONS_QUERY_KEY });
     queryClient.setQueryData(KEY_STATUS_QUERY_KEY, {
       fingerprint: issued.fingerprint,
       createdAt: issued.createdAt,
@@ -83,8 +87,15 @@ export function KeyManager() {
       await revokeKey();
       clearKey();
       queryClient.setQueryData(KEY_STATUS_QUERY_KEY, null);
+      void queryClient.invalidateQueries({ queryKey: KEY_VERSIONS_QUERY_KEY });
       setConfirming(null);
     },
+  });
+
+  const versions = useQuery({
+    queryKey: KEY_VERSIONS_QUERY_KEY,
+    queryFn: fetchKeyVersions,
+    retry: false,
   });
 
   const mutationError = create.error ?? rotate.error ?? revoke.error;
@@ -228,19 +239,45 @@ export function KeyManager() {
         </Card>
       )}
 
+      {versions.data && versions.data.length > 0 && (
+        <Card size="sm">
+          <CardHeader>
+            <CardTitle>Key versions</CardTitle>
+            <CardDescription>
+              Each rotation adds a version; older ones stay readable.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="flex flex-col divide-y">
+              {versions.data.map((version) => (
+                <VersionRow key={version.id} version={version} />
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
       <Card size="sm">
         <CardHeader>
           <CardTitle>How keys work</CardTitle>
         </CardHeader>
         <CardContent>
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm text-muted-foreground">
-            <li>Encoding and decoding both need your active key. A wrong key reads nothing.</li>
             <li>
-              Rotating or revoking is a cutoff: images hidden with an older key cannot be decoded in
-              this app afterwards.
+              Your account key is used automatically to hide and reveal messages. You do not type
+              it.
             </li>
             <li>
-              The app keeps your key in this tab's memory only. Reload the tab and enter it again.
+              Rotating adds a new version. Images hidden with older versions keep decoding
+              automatically.
+            </li>
+            <li>
+              Revoking is a hard cutoff: no image hidden with any version can be decoded in this app
+              afterwards.
+            </li>
+            <li>
+              The raw key is shown once and kept in this tab's memory only. You need it just for
+              images hidden before account keys existed.
             </li>
           </ul>
         </CardContent>
@@ -293,5 +330,32 @@ function ConfirmPanel({
         </Button>
       </div>
     </div>
+  );
+}
+
+const STATUS_VARIANT = {
+  active: "default",
+  retired: "secondary",
+  revoked: "destructive",
+} as const;
+
+function VersionRow({ version }: { version: KeyVersion }) {
+  return (
+    <li className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-mono text-sm">{version.fingerprint}</span>
+        <Badge variant={STATUS_VARIANT[version.status]}>{keyVersionLabel(version.status)}</Badge>
+        <span className="text-xs text-muted-foreground sm:ml-auto">
+          Created {formatDateTime(version.createdAt)} · Last used{" "}
+          {version.lastUsedAt ? formatDateTime(version.lastUsedAt) : "never"}
+        </span>
+      </div>
+      {version.status === "active" && !version.sealed && (
+        <p className="text-xs text-muted-foreground">
+          Legacy key: it works only when you type it in. Rotate it to get an account key that is
+          used automatically.
+        </p>
+      )}
+    </li>
   );
 }
