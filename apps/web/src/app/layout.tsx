@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist } from "next/font/google";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { SiteFooter } from "@/components/site-footer.tsx";
@@ -9,6 +9,14 @@ import { Providers } from "./providers.tsx";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin", "latin-ext"], variable: "--font-sans" });
+const geistMono = Geist_Mono({ subsets: ["latin", "latin-ext"], variable: "--font-mono-face" });
+// Display face for page titles: the headline of a case file.
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin", "latin-ext"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-display-face",
+});
 
 export const metadata: Metadata = {
   title: { default: "Steganography App", template: "%s · Steganography App" },
@@ -26,7 +34,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     // next-themes sets the theme class on <html> before hydration.
-    <html lang="pl" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
+    <html
+      lang="pl"
+      className={cn("font-sans", geist.variable, geistMono.variable, instrumentSerif.variable)}
+      suppressHydrationWarning
+    >
       <body className="flex min-h-dvh flex-col antialiased">
         <Providers nonce={nonce}>
           <SiteHeader />

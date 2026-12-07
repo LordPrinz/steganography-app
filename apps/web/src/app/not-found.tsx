@@ -6,7 +6,16 @@ import { Button } from "@/components/ui/button.tsx";
 export default function NotFound() {
   return (
     <div className="flex flex-col items-start gap-6">
-      <PageHeader title="Page not found" description="There is nothing at this address." />
+      <PageHeader
+        eyebrow="Error 404 · File missing"
+        title="Page not found"
+        description={
+          <span className="group">
+            There is nothing at this address — or it is{" "}
+            <span className="redact">hidden very well</span>.
+          </span>
+        }
+      />
       <Button asChild>
         <Link href="/">Back to the start</Link>
       </Button>

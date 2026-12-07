@@ -50,3 +50,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
 export function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
+
+/** Case-file number of a section ("01" for the first nav item), or undefined for pages outside the nav. */
+export function fileNumber(href: string): string | undefined {
+  const index = NAV_ITEMS.findIndex((item) => item.href === href);
+  return index < 0 ? undefined : String(index + 1).padStart(2, "0");
+}
