@@ -30,7 +30,10 @@ export const DecodeRequest = z.strictObject({
    * selection). Every layer found is revealed.
    */
   method: z.union([z.literal("auto"), MethodSelection, MethodSelectionList]),
-  /** The user's active key, if the message was hidden with one; never stored, only handed to the worker. */
+  /**
+   * The key the message was hidden with, if any: any issued, unrevoked key, the caller's or someone else's.
+   * Never stored, only handed to the worker.
+   */
   key: RawKey.optional(),
 });
 export type DecodeRequest = z.infer<typeof DecodeRequest>;

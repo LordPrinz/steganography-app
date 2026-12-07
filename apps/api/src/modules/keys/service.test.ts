@@ -26,6 +26,27 @@ describe("key service", () => {
     });
   });
 
+  test("checkIssuedKey accepts any issued key whoever owns it, and refuses revoked or unknown ones", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const keys = createKeyService({ keys: repo });
+    const issued = await keys.issue(OTHER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const ok = await keys.checkIssuedKey(issued.key.key);
+    if (!ok.ok) throw new Error("expected the key to be accepted");
+    // A check is not a use: last_used_at changes only through markUsed.
+    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeNull();
+    await keys.markUsed(ok.keyId);
+    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeInstanceOf(Date);
+
+    expect(await keys.checkIssuedKey("nonsense")).toEqual({ ok: false, error: "key_invalid" });
+    expect(await keys.checkIssuedKey(generateKey().raw)).toEqual({
+      ok: false,
+      error: "key_invalid",
+    });
+    await keys.revoke(OTHER);
+    expect(await keys.checkIssuedKey(issued.key.key)).toEqual({ ok: false, error: "key_revoked" });
+  });
+
   test("malformed and unknown keys are key_invalid", async () => {
     const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
     await keys.issue(USER);

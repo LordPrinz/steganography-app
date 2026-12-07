@@ -14,7 +14,7 @@ import { Layers, Loader2, Plus, RotateCcw, ScanSearch, Trash2 } from "lucide-rea
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
-import { KeyCard } from "@/components/keys/key-card.tsx";
+import { HideKeyCard } from "@/components/keys/key-card.tsx";
 import { CapacityMeter } from "@/components/stego/capacity-meter.tsx";
 import { ImageCompare } from "@/components/stego/image-compare.tsx";
 import { ImagePicker } from "@/components/stego/image-picker.tsx";
@@ -86,6 +86,9 @@ function EncodeForm({
   const [layers, setLayers] = useState<LayerDraft[]>(() => [newLayer("lsb")]);
   const cooldown = useCooldown();
   const keyDraft = useKeyDraft();
+  // Starts on when a key is remembered for this tab, so a signed-in user with a key hides with it by default.
+  const [keyed, setKeyed] = useState(() => keyDraft.value !== "");
+  const keyMissing = keyed && keyDraft.key === undefined;
 
   const submit = useMutation({
     mutationFn: (body: EncodeRequest) =>
@@ -116,7 +119,7 @@ function EncodeForm({
   const canSubmit =
     image !== null &&
     checks.every((c) => c.ok) &&
-    !keyDraft.blocked &&
+    !keyMissing &&
     !submit.isPending &&
     cooldown.secondsLeft === 0;
 
@@ -131,7 +134,7 @@ function EncodeForm({
     submit.mutate({
       imageId: image.id,
       layers: layers.map((l) => ({ method: l.method, message: l.message })),
-      ...(keyDraft.key && { key: keyDraft.key }),
+      ...(keyed && keyDraft.key && { key: keyDraft.key }),
     });
   }
 
@@ -214,10 +217,11 @@ function EncodeForm({
         </CardContent>
       </Card>
 
-      <KeyCard
+      <HideKeyCard
         step={3}
-        verb="hide"
         draft={keyDraft}
+        enabled={keyed}
+        onEnabledChange={setKeyed}
         error={keyRefused}
         disabled={submit.isPending}
         onEdit={submit.reset}

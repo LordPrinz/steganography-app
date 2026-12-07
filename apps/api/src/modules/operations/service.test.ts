@@ -30,7 +30,8 @@ const USER = crypto.randomUUID();
 const OTHER = crypto.randomUUID();
 const IMAGE_ID = crypto.randomUUID();
 const silent = { error: () => {} };
-const allowKeys = { verifyUserKey: async () => ({ ok: true as const, keyId: "k" }) };
+const accept = async () => ({ ok: true as const, keyId: "k" });
+const allowKeys = { verifyUserKey: accept, checkIssuedKey: accept, markUsed: async () => {} };
 
 const image = { id: IMAGE_ID, user_id: USER, width: 64, height: 64 } as ImageRow;
 
@@ -631,13 +632,10 @@ describe("keyed operations", () => {
     expect(ctx.created[1]?.params).toEqual({ method: "auto" });
   });
 
-  test("refuses another user's, an unknown and a revoked key before queuing anything", async () => {
+  test("refuses an unknown and a revoked key before queuing anything", async () => {
     const { keyService, raw } = await withKey();
     const ctx = setup({ keys: keyService });
     const request = (key: string) => ({ imageId: IMAGE_ID, method: "auto" as const, key });
-    await expect(ctx.service.decode(OTHER, request(raw))).rejects.toMatchObject({
-      code: "key_invalid",
-    });
     await expect(ctx.service.decode(USER, request(`sk_${"A".repeat(43)}`))).rejects.toBeInstanceOf(
       KeyRejectedError,
     );
@@ -646,6 +644,25 @@ describe("keyed operations", () => {
       code: "key_revoked",
     });
     expect(ctx.created).toEqual([]);
+  });
+
+  test("decode accepts another user's key; encode takes only the caller's own", async () => {
+    const { keyService, raw } = await withKey();
+    const ctx = setup({ keys: keyService });
+    // OTHER holds USER's key: the key passes, so the request reaches the image, which is not OTHER's.
+    await expect(
+      ctx.service.decode(OTHER, { imageId: IMAGE_ID, method: "auto", key: raw }),
+    ).rejects.toBeInstanceOf(SourceNotFoundError);
+    await expect(
+      ctx.service.encode(OTHER, {
+        imageId: IMAGE_ID,
+        layers: [{ method: MethodSelection.parse({ id: "lsb" }), message: "x" }],
+        key: raw,
+      }),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+    expect(ctx.created).toEqual([]);
+    // Refused requests are not uses of USER's key.
+    expect((await keyService.status(USER))?.lastUsedAt).toBeNull();
   });
 
   test("checks the key before looking at the image", async () => {

@@ -37,6 +37,10 @@ export function createMemoryUserKeyRepository(): UserKeyRepository {
       const key = keys.find((k) => k.user_id === userId && k.key_hash === keyHash);
       return key ? { ...key } : null;
     },
+    async findByHash(keyHash) {
+      const key = keys.find((k) => k.key_hash === keyHash);
+      return key ? { ...key } : null;
+    },
     async revokeActive(userId) {
       const key = active(userId);
       if (!key) return { status: "no_active" };

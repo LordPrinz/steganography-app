@@ -1,5 +1,5 @@
 import type { IssuedKey, KeyErrorCode, KeyStatus } from "@stego/contracts";
-import type { UserKeyRepository } from "@stego/db";
+import type { UserKeyRepository, UserKeyRow } from "@stego/db";
 import { generateKey, hashKey } from "./generate.ts";
 
 export type IssueOutcome = { status: "issued"; key: IssuedKey } | { status: "has_active" };
@@ -18,8 +18,16 @@ export interface KeyService {
   /** False when the user had no active key. */
   revoke(userId: string): Promise<boolean>;
   status(userId: string): Promise<KeyStatus | null>;
-  /** Checks a presented key against the user's own keys (owner-scoped); used by encode and decode (#57). */
+  /** Checks a presented key against the user's own keys (owner-scoped) and records the use; used by encode (#57). */
   verifyUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
+  /**
+   * Accepts any key the app issued and has not revoked, whoever owns it: a decode needs only the key the message
+   * was hidden with, which may be someone else's. Leaves `last_used_at` alone; call `markUsed` once the request
+   * passed its other checks.
+   */
+  checkIssuedKey(rawKey: string): Promise<VerifyOutcome>;
+  /** Records a use of a key that a check accepted (`last_used_at`, at most once a minute). */
+  markUsed(keyId: string): Promise<void>;
   /** Same verdict as `verifyUserKey` but leaves `last_used_at` alone: for "is this my key?" checks, not real use. */
   checkUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
 }
@@ -32,14 +40,20 @@ export function createKeyService({ keys, generate = generateKey }: KeyServiceDep
     return { key: raw, fingerprint: row.fingerprint, createdAt: row.created_at.toISOString() };
   }
 
-  async function check(userId: string, rawKey: string): Promise<VerifyOutcome> {
+  async function check(
+    rawKey: string,
+    find: (hash: string) => Promise<UserKeyRow | null>,
+  ): Promise<VerifyOutcome> {
     const hash = hashKey(rawKey);
     if (!hash) return { ok: false, error: "key_invalid" };
-    const key = await keys.findByUserAndHash(userId, hash);
+    const key = await find(hash);
     if (!key) return { ok: false, error: "key_invalid" };
     if (key.revoked_at) return { ok: false, error: "key_revoked" };
     return { ok: true, keyId: key.id };
   }
+
+  const checkOwn = (userId: string, rawKey: string): Promise<VerifyOutcome> =>
+    check(rawKey, (hash) => keys.findByUserAndHash(userId, hash));
 
   return {
     async issue(userId) {
@@ -76,12 +90,16 @@ export function createKeyService({ keys, generate = generateKey }: KeyServiceDep
       };
     },
 
-    checkUserKey: check,
+    checkUserKey: checkOwn,
 
     async verifyUserKey(userId, rawKey) {
-      const outcome = await check(userId, rawKey);
+      const outcome = await checkOwn(userId, rawKey);
       if (outcome.ok) await keys.markUsed(outcome.keyId);
       return outcome;
     },
+
+    checkIssuedKey: (rawKey) => check(rawKey, (hash) => keys.findByHash(hash)),
+
+    markUsed: (keyId) => keys.markUsed(keyId),
   };
 }

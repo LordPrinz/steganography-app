@@ -38,7 +38,7 @@ import { z } from "zod";
 import { encodeCursor } from "../../lib/cursor.ts";
 import type { ImageService } from "../images/service.ts";
 import { decodeKey } from "../keys/generate.ts";
-import type { KeyService } from "../keys/service.ts";
+import type { KeyService, VerifyOutcome } from "../keys/service.ts";
 
 /** The source image does not exist or belongs to someone else. */
 export class SourceNotFoundError extends Error {
@@ -66,7 +66,10 @@ export class MessageTooLargeError extends Error {
   }
 }
 
-/** The presented key is not the caller's active key. The code is the API's error code. */
+/**
+ * The presented key is refused: not the caller's active key (encode), or not an issued, unrevoked key (decode).
+ * The code is the API's error code.
+ */
 export class KeyRejectedError extends Error {
   override readonly name = "KeyRejectedError";
 
@@ -156,8 +159,8 @@ export interface OperationServiceDeps {
     MessageHandoff,
     "putMessages" | "putKey" | "deleteMessage" | "getRevealed" | "deleteRevealed"
   >;
-  /** Checks a presented key against the user's active key (ADR 10). */
-  keys: Pick<KeyService, "verifyUserKey">;
+  /** Checks a presented key (ADR 10): the user's own active key to hide, any issued unrevoked key to reveal. */
+  keys: Pick<KeyService, "verifyUserKey" | "checkIssuedKey" | "markUsed">;
   /** Told after each new job committed, so an idle worker picks it up without waiting for its poll. */
   wake: WakePublisher;
   /** Caches finished operations for polling. */
@@ -267,13 +270,16 @@ export function createOperationService({
     });
   }
 
-  /** The key bytes to hand over, or null for an unkeyed request; throws `KeyRejectedError`. */
-  async function checkedKey(userId: string, rawKey: string | undefined) {
+  /** The accepted key's id and the bytes to hand over, or null for an unkeyed request; throws `KeyRejectedError`. */
+  async function checkedKey(
+    rawKey: string | undefined,
+    verify: (raw: string) => Promise<VerifyOutcome>,
+  ): Promise<{ id: string; bytes: Uint8Array } | null> {
     if (rawKey === undefined) return null;
-    const verified = await keys.verifyUserKey(userId, rawKey);
+    const verified = await verify(rawKey);
     if (!verified.ok) throw new KeyRejectedError(verified.error);
-    // verifyUserKey accepted it, so it decodes.
-    return decodeKey(rawKey) as Uint8Array;
+    // The verifier accepted it, so it decodes.
+    return { id: verified.keyId, bytes: decodeKey(rawKey) as Uint8Array };
   }
 
   // The message and the key go to Redis first, so a worker that claims the job right away finds it. If the
@@ -366,7 +372,9 @@ export function createOperationService({
 
   return {
     async encode(userId, { imageId, layers, key }) {
-      const keyBytes = await checkedKey(userId, key);
+      // Hiding takes the caller's own active key.
+      const keyBytes =
+        (await checkedKey(key, (raw) => keys.verifyUserKey(userId, raw)))?.bytes ?? null;
       const image = await ownedImage(userId, imageId);
       const selections = layers.map(({ method }) => method);
       checkLayerCapacity(image, layers, true);
@@ -389,10 +397,15 @@ export function createOperationService({
     },
 
     async decode(userId, { imageId, method, key }) {
-      const keyBytes = await checkedKey(userId, key);
+      // Revealing takes whichever key the message was hidden with, so someone else's key works too.
+      const accepted = await checkedKey(key, (raw) => keys.checkIssuedKey(raw));
       const image = await ownedImage(userId, imageId, { allowVariant: true });
       const selections = method === "auto" ? [] : Array.isArray(method) ? method : [method];
       for (const selection of selections) buildMethod(selection);
+      // Record the use after the image and method checks: the key may be someone else's, and a refused request
+      // must not show on their key page as a use.
+      if (accepted) await keys.markUsed(accepted.id);
+      const keyBytes = accepted?.bytes ?? null;
       return enqueue(
         {
           userId,

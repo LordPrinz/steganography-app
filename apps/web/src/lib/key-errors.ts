@@ -3,9 +3,9 @@ import { ApiRequestError } from "@/lib/api.ts";
 import { formatWait } from "@/lib/auth-errors.ts";
 
 export const KEY_INVALID_MESSAGE =
-  "This key is not valid for your account. Check it for a missing or extra character.";
+  "This key is not valid. Check it for a missing or extra character.";
 export const KEY_REVOKED_MESSAGE =
-  "This key was revoked or rotated, so it no longer works. Use your current key.";
+  "This key was revoked or rotated by its owner, so it no longer works.";
 export const KEY_EXPIRED_MESSAGE = "The key expired before the job ran. Submit it again.";
 
 /** `key_invalid` or `key_revoked` when the API refused the key itself, otherwise null. */

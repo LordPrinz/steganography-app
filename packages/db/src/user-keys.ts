@@ -22,6 +22,8 @@ export interface UserKeyRepository {
   findActiveByUser(userId: string): Promise<UserKeyRow | null>;
   /** Owner-scoped lookup by hash, active or revoked: another user's key is never found. */
   findByUserAndHash(userId: string, keyHash: string): Promise<UserKeyRow | null>;
+  /** Lookup by hash across all users, active or revoked: `key_hash` is unique, so there is at most one row. */
+  findByHash(keyHash: string): Promise<UserKeyRow | null>;
   revokeActive(userId: string): Promise<RevokeKeyResult>;
   /** Revokes the user's active key and issues `nextHash` in its place, atomically. */
   rotate(userId: string, nextHash: string): Promise<RotateKeyResult>;
@@ -64,6 +66,11 @@ export function createUserKeyRepository(sql: SQL): UserKeyRepository {
       const [key] = await sql<UserKeyRow[]>`
         SELECT * FROM user_keys WHERE user_id = ${userId} AND key_hash = ${keyHash}
       `;
+      return key ?? null;
+    },
+
+    async findByHash(keyHash) {
+      const [key] = await sql<UserKeyRow[]>`SELECT * FROM user_keys WHERE key_hash = ${keyHash}`;
       return key ?? null;
     },
 

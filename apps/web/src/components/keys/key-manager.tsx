@@ -206,8 +206,8 @@ export function KeyManager() {
               You have no key
             </CardTitle>
             <CardDescription>
-              A key is optional. With one, the bits of a message are spread over positions only you
-              can reproduce, so someone who knows the method still cannot read the message.
+              A key is optional. With one, the bits of a message are spread over positions only
+              someone holding the key can reproduce, so knowing the method is not enough to read it.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -234,10 +234,14 @@ export function KeyManager() {
         </CardHeader>
         <CardContent>
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm text-muted-foreground">
-            <li>Encoding and decoding both need your active key. A wrong key reads nothing.</li>
+            <li>
+              Hiding with a key takes your own active key. Revealing takes the key the message was
+              hidden with, so you can give your key to someone who should read your messages. A
+              wrong key reads nothing.
+            </li>
             <li>
               Rotating or revoking is a cutoff: images hidden with an older key cannot be decoded in
-              this app afterwards.
+              this app afterwards, by you or by anyone you gave the key to.
             </li>
             <li>
               The app keeps your key in this tab's memory only. Reload the tab and enter it again.
