@@ -42,7 +42,7 @@ services:
 
   # S3-compatible stand-in for Cloudflare R2 (MinIO no longer publishes images).
   rustfs:
-    image: rustfs/rustfs:1.0.4
+    image: rustfs/rustfs:1.0.7
     environment:
       RUSTFS_ACCESS_KEY: stego
       RUSTFS_SECRET_KEY: stego-secret
@@ -59,7 +59,7 @@ services:
 
   # Creates the bucket; 409 means it already exists.
   rustfs-init:
-    image: rustfs/rustfs:1.0.4
+    image: rustfs/rustfs:1.0.7
     depends_on:
       rustfs:
         condition: service_healthy
@@ -74,7 +74,7 @@ services:
   # Reverse proxy in front of `bun run dev:web` on the host; sets X-Client-IP for per-IP rate limits.
   # Browse http://localhost:8080 to go through it (see .env.example, APP_ORIGIN and TRUSTED_PROXIES).
   caddy:
-    image: caddy:2.10.2-alpine
+    image: caddy:2.11.9-alpine
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

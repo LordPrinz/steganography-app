@@ -36,6 +36,9 @@ export function requestErrorMessage(error: unknown): string {
   const keyMessage = keyRefusalMessage(error);
   if (keyMessage) return keyMessage;
   if (error.code === "key_expired") return KEY_EXPIRED_MESSAGE;
+  if (error.code === "key_required") {
+    return "This server only encodes with a key. Create your key on the Key page first.";
+  }
   if (error.status === 0) return "Could not reach the server. Check your connection and try again.";
   if (error.status === 429) {
     const wait = error.retryAfterSeconds

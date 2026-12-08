@@ -68,10 +68,10 @@ test("jobErrorMessage maps codes and names the failed layer", () => {
 describe("key errors", () => {
   test("requestErrorMessage explains a refused key", () => {
     expect(requestErrorMessage(new ApiRequestError(400, "key_invalid", "api text"))).toContain(
-      "This key is not valid",
+      "not valid for your account",
     );
     expect(requestErrorMessage(new ApiRequestError(403, "key_revoked", "api text"))).toContain(
-      "revoked or rotated",
+      "was revoked",
     );
   });
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ApiError, IssuedKey, KeyStatus } from "@stego/contracts";
+import { ApiError, IssuedKey, KeyStatus, KeyVersionList } from "@stego/contracts";
 import { createTestDatabase } from "@stego/db/testing";
 import { createServer, type ServerDeps } from "../../app.ts";
 import { createRateLimiter } from "../../lib/rate-limit.ts";
@@ -48,6 +48,7 @@ describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
       const anon = new Client(server.url, "x@example.com");
       for (const [method, path] of [
         ["POST", "/keys"],
+        ["GET", "/keys"],
         ["POST", "/keys/rotate"],
         ["POST", "/keys/verify"],
         ["GET", "/keys/active"],
@@ -179,6 +180,44 @@ describe.each(backends)("keys routes (%s)", (_name, makeOverrides) => {
 
       const next = await a.issue();
       expect(next.key).not.toBe(first.key);
+    } finally {
+      await stop();
+    }
+  });
+
+  test("GET /keys lists the caller's versions with their status and no key material", async () => {
+    const { a, b } = await start();
+    try {
+      const first = await a.issue();
+      const res = await a.request("POST", "/keys/rotate");
+      const second = IssuedKey.parse(await res.json());
+      await b.issue();
+
+      const listed = await a.request("GET", "/keys");
+      expect(listed.status).toBe(200);
+      expect(listed.headers.get("Cache-Control")).toBe("no-store");
+      const body = await listed.text();
+      expect(body).not.toContain(first.key);
+      expect(body).not.toContain(second.key);
+      const { versions } = KeyVersionList.parse(JSON.parse(body));
+      expect(versions.map((v) => [v.fingerprint, v.status, v.sealed])).toEqual([
+        [second.fingerprint, "active", true],
+        [first.fingerprint, "retired", true],
+      ]);
+      expect(versions.every((v) => Object.keys(v).every((k) => !/key|wrapped/i.test(k)))).toBe(
+        true,
+      );
+
+      // Revoke is the hard cutoff: every version loses its envelope.
+      expect((await a.request("DELETE", "/keys/active")).status).toBe(204);
+      const after = KeyVersionList.parse(await (await a.request("GET", "/keys")).json());
+      expect(after.versions.map((v) => [v.status, v.sealed])).toEqual([
+        ["revoked", false],
+        ["revoked", false],
+      ]);
+      // b is untouched.
+      const others = KeyVersionList.parse(await (await b.request("GET", "/keys")).json());
+      expect(others.versions.map((v) => [v.status, v.sealed])).toEqual([["active", true]]);
     } finally {
       await stop();
     }

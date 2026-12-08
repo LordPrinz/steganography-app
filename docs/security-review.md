@@ -16,6 +16,7 @@ and on Redis with `TEST_REDIS_URL` (CI sets both). The per-module suites keep th
 | Logged-out token           | `logout and denylist`: a captured access token is refused on every route after logout; the entry lives as long as the token                                                                                                                                                                                                                                                      |
 | Reuse revokes access       | `refresh token reuse revokes access tokens`: every access token of the user (also from other sessions) is refused on every route after reuse, other users are not, the marker holds an id and a second with a TTL, and with the store down the refresh tokens are still revoked while access tokens fail open                                                                    |
 | Message gone after its TTL | `the hidden message after its TTL`: absent from every Postgres row and every log line, written to Redis only with a TTL, gone after it                                                                                                                                                                                                                                           |
+| Account keys (ADR 12)      | `account keys and placements`: after an encode and a decode with the account key, neither the user key nor the image key (base64, base64url or hex) is in any Postgres row, API answer, log line, Redis key or Redis value; another user's receipt is `key_invalid` and queues nothing; after a rotation an old receipt still decodes, after a revoke it is `key_revoked`        |
 | Redis keys                 | `Redis holds hashes and ids only`: a full session, then every key checked against the allowed shapes, and no value holds an e-mail, an IP, a password, the message or the stego key (the `message`, `key` and `revealed` values are sealed base64url). The cached `op:{id}:view` holds the owner's user id on purpose (it answers the ownership check) and nothing else personal |
 
 ## Findings
@@ -63,6 +64,12 @@ Not fixed here (accepted by an ADR or left for a later ticket):
   page and on the 404 page, the nonce in the HTML and that the browser reports no violation, also after opening the
   menus. HSTS has no
   `includeSubDomains` or `preload` yet.
+- **Users' keys are recoverable by the server (ADR 12).** `user_keys.wrapped_key` holds each key sealed with
+  AES-256-GCM under `KEY_ENCRYPTION_KEY`, with `user_keys:{userId}:{keyId}` as associated data. A database dump
+  alone reveals nothing; a dump plus the KEK reveals every key and so every placement. The KEK is in the API's
+  environment only (`/opt/stego/api.env` in production, not given to the worker) and must differ from
+  `HANDOFF_ENCRYPTION_KEY`, which the env schema checks. Revocation wipes all of a user's envelopes; there is no
+  KEK rotation tool yet, and a lost KEK makes every account key unreadable.
 - **A real decompression bomb at the limit.** A genuine 4096 x 4096 image decodes to 64 MiB. That is allowed by
   design and bounded by two decode slots per process; memory limits of the API container (ST-23) are the backstop.
 - **Failed logins throttle the account, not only the IP (#99).** Each login attempt takes a slot in a

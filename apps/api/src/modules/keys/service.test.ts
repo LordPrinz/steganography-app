@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryUserKeyRepository } from "@stego/db/testing";
-import { generateKey } from "./generate.ts";
+import { TEST_KEY_ENCRYPTION_KEY } from "@stego/kv/testing";
+import { createKeyEnvelope, WRAPPED_KEY_BYTES } from "./envelope.ts";
+import { decodeKey, generateKey } from "./generate.ts";
 import { createKeyService } from "./service.ts";
 
 const USER = crypto.randomUUID();
@@ -24,27 +26,6 @@ describe("key service", () => {
       ok: false,
       error: "key_invalid",
     });
-  });
-
-  test("checkIssuedKey accepts any issued key whoever owns it, and refuses revoked or unknown ones", async () => {
-    const repo = createMemoryUserKeyRepository();
-    const keys = createKeyService({ keys: repo });
-    const issued = await keys.issue(OTHER);
-    if (issued.status !== "issued") throw new Error("expected a key");
-    const ok = await keys.checkIssuedKey(issued.key.key);
-    if (!ok.ok) throw new Error("expected the key to be accepted");
-    // A check is not a use: last_used_at changes only through markUsed.
-    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeNull();
-    await keys.markUsed(ok.keyId);
-    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeInstanceOf(Date);
-
-    expect(await keys.checkIssuedKey("nonsense")).toEqual({ ok: false, error: "key_invalid" });
-    expect(await keys.checkIssuedKey(generateKey().raw)).toEqual({
-      ok: false,
-      error: "key_invalid",
-    });
-    await keys.revoke(OTHER);
-    expect(await keys.checkIssuedKey(issued.key.key)).toEqual({ ok: false, error: "key_revoked" });
   });
 
   test("malformed and unknown keys are key_invalid", async () => {
@@ -137,5 +118,124 @@ describe("key service", () => {
     const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
     const results = await Promise.all([keys.issue(USER), keys.issue(USER)]);
     expect(results.map((r) => r.status).sort()).toEqual(["has_active", "issued"]);
+  });
+});
+
+describe("account key envelope (ADR 12)", () => {
+  const envelope = createKeyEnvelope(TEST_KEY_ENCRYPTION_KEY);
+  const setup = () => {
+    const repo = createMemoryUserKeyRepository();
+    return { repo, keys: createKeyService({ keys: repo, envelope }) };
+  };
+  const bytesOf = (raw: string) => decodeKey(raw) as Uint8Array;
+
+  test("issue seals the key; resolveAccountKey opens the active one and marks it used", async () => {
+    const { repo, keys } = setup();
+    const issued = await keys.issue(USER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const row = await repo.findActiveByUser(USER);
+    expect(row?.wrapped_key).toHaveLength(WRAPPED_KEY_BYTES);
+    // The envelope never holds the key in the clear.
+    expect(
+      Buffer.from(row?.wrapped_key as Uint8Array).includes(Buffer.from(bytesOf(issued.key.key))),
+    ).toBe(false);
+
+    const resolved = await keys.resolveAccountKey(USER);
+    expect(resolved).toEqual({ ok: true, keyId: row?.id as string, key: bytesOf(issued.key.key) });
+    expect((await repo.findActiveByUser(USER))?.last_used_at).toBeInstanceOf(Date);
+  });
+
+  test("a rotated version still resolves by id; the new one is active", async () => {
+    const { repo, keys } = setup();
+    const first = await keys.issue(USER);
+    if (first.status !== "issued") throw new Error("expected a key");
+    const oldId = (await repo.findActiveByUser(USER))?.id as string;
+    const rotated = await keys.rotate(USER);
+    if (rotated.status !== "rotated") throw new Error("expected a rotation");
+
+    expect(await keys.resolveAccountKey(USER, oldId)).toEqual({
+      ok: true,
+      keyId: oldId,
+      key: bytesOf(first.key.key),
+    });
+    const active = await keys.resolveAccountKey(USER);
+    expect(active.ok && active.key).toEqual(bytesOf(rotated.key.key));
+    // The legacy path still accepts only the active key.
+    expect((await keys.verifyUserKey(USER, first.key.key)).ok).toBe(false);
+
+    const versions = await keys.versions(USER);
+    expect(versions.map((v) => v.status)).toEqual(["active", "retired"]);
+    expect(versions.every((v) => v.sealed)).toBe(true);
+    expect(versions[0]?.rotatedFrom).toBe(oldId);
+    expect(JSON.stringify(versions)).not.toContain(rotated.key.key);
+  });
+
+  test("revoke wipes every version: each one is key_revoked afterwards", async () => {
+    const { repo, keys } = setup();
+    await keys.issue(USER);
+    const oldId = (await repo.findActiveByUser(USER))?.id as string;
+    await keys.rotate(USER);
+    const newId = (await repo.findActiveByUser(USER))?.id as string;
+    expect(await keys.revoke(USER)).toBe(true);
+
+    for (const id of [oldId, newId]) {
+      expect(await keys.resolveAccountKey(USER, id)).toEqual({ ok: false, error: "key_revoked" });
+    }
+    expect(await keys.resolveAccountKey(USER)).toEqual({ ok: false, error: "no_account_key" });
+    expect((await keys.versions(USER)).map((v) => [v.status, v.sealed])).toEqual([
+      ["revoked", false],
+      ["revoked", false],
+    ]);
+  });
+
+  test("another user's or an unknown version is key_invalid, like a made-up one", async () => {
+    const { repo, keys } = setup();
+    await keys.issue(USER);
+    const id = (await repo.findActiveByUser(USER))?.id as string;
+    expect(await keys.resolveAccountKey(OTHER, id)).toEqual({ ok: false, error: "key_invalid" });
+    expect(await keys.resolveAccountKey(USER, crypto.randomUUID())).toEqual({
+      ok: false,
+      error: "key_invalid",
+    });
+    expect(await keys.resolveAccountKey(OTHER)).toEqual({ ok: false, error: "no_account_key" });
+  });
+
+  test("a legacy key (no envelope) is no account key; an envelope moved to another row does not open", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const legacy = createKeyService({ keys: repo });
+    await legacy.issue(USER);
+    const keys = createKeyService({ keys: repo, envelope });
+    expect(await keys.resolveAccountKey(USER)).toEqual({ ok: false, error: "no_account_key" });
+    const legacyId = (await repo.findActiveByUser(USER))?.id as string;
+    expect(await keys.resolveAccountKey(USER, legacyId)).toEqual({
+      ok: false,
+      error: "key_invalid",
+    });
+    expect((await keys.versions(USER))[0]).toMatchObject({ status: "active", sealed: false });
+
+    // The AAD names user and row: a sealed key copied to another user's row is refused loudly.
+    const sealed = await envelope.wrap(USER, "row-a", new Uint8Array(32).fill(7));
+    expect(await envelope.unwrap(USER, "row-a", sealed)).toEqual(new Uint8Array(32).fill(7));
+    expect(await envelope.unwrap(OTHER, "row-a", sealed)).toBeNull();
+    expect(await envelope.unwrap(USER, "row-b", sealed)).toBeNull();
+  });
+});
+
+describe("revoke racing resolveAccountKey", () => {
+  test("an envelope wiped while it was being opened is not handed out", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const envelope = createKeyEnvelope(TEST_KEY_ENCRYPTION_KEY);
+    const racing = {
+      ...envelope,
+      async unwrap(userId: string, keyId: string, wrapped: Uint8Array) {
+        const key = await envelope.unwrap(userId, keyId, wrapped);
+        await repo.revokeActive(userId);
+        return key;
+      },
+    };
+    const keys = createKeyService({ keys: repo, envelope: racing });
+    await keys.issue(USER);
+    const id = (await repo.findActiveByUser(USER))?.id as string;
+    expect(await keys.resolveAccountKey(USER, id)).toEqual({ ok: false, error: "key_revoked" });
   });
 });

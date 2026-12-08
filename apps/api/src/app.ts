@@ -24,6 +24,7 @@ import { experimentRoutes } from "./modules/experiments/routes.ts";
 import { healthRoutes } from "./modules/health/routes.ts";
 import { imageRoutes, MAX_REQUEST_BYTES } from "./modules/images/routes.ts";
 import { createImageService, type ImageLimits } from "./modules/images/service.ts";
+import type { KeyEnvelope } from "./modules/keys/envelope.ts";
 import { keyRoutes } from "./modules/keys/routes.ts";
 import { createKeyService } from "./modules/keys/service.ts";
 import { operationRoutes } from "./modules/operations/routes.ts";
@@ -50,6 +51,8 @@ export interface ServerDeps {
   jwtSecret: string;
   /** Seals the stego key and messages handed to the worker through Redis. */
   handoffCipher: HandoffCipher;
+  /** Seals users' keys in Postgres (ADR 12). */
+  keyEnvelope: KeyEnvelope;
   /** The web app's origin: the only one allowed to make state-changing requests. */
   appOrigin: string;
   /** Peers allowed to set X-Client-IP (see lib/client-ip.ts). */
@@ -75,6 +78,7 @@ export function createServer({
   userKeys,
   jwtSecret,
   handoffCipher,
+  keyEnvelope,
   appOrigin,
   trustedProxies,
   decodeLimit = createConcurrencyLimit(DECODE_SLOTS),
@@ -92,7 +96,7 @@ export function createServer({
   });
 
   const requireUser = createRequireUser(auth);
-  const keyService = createKeyService({ keys: userKeys });
+  const keyService = createKeyService({ keys: userKeys, envelope: keyEnvelope });
   const imageService = createImageService({
     images,
     storage,

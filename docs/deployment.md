@@ -25,6 +25,12 @@ How the production stack is set up and released. The decision and its trade-offs
    that includes this change; without it the new containers refuse to start. Values written before the change are
    plaintext and read as absent, so operations in flight during that deploy fail, and each service logs one
    `handoff_unreadable` warning per field kind and minute.
+   Also create `/opt/stego/api.env` (mode 600) from [`infra/api.env.example`](../infra/api.env.example) with
+   `KEY_ENCRYPTION_KEY`, again from `openssl rand -base64 32` and different from `HANDOFF_ENCRYPTION_KEY`. Only the
+   API container reads this file. The API seals users' stego keys with it (ADR 12) and refuses to start without it.
+   Keep a copy of it apart from the database backups: losing or changing it makes every stored key unreadable, so
+   no image placed with an account key can be decoded through the app any more. A leak of it together with the
+   database reveals every user's key.
 4. Make a deploy key (`ssh-keygen -t ed25519`), add the public half to the deploy user's `authorized_keys`, and
    collect the host key with `ssh-keyscan -t ed25519 <host>`.
 5. Add the GitHub settings below. Until all of them exist, `deploy.yml` skips itself.

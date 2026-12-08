@@ -35,6 +35,10 @@ export interface ImageRow {
   sha256: string;
   /** Set for a `variant` (deleted after it), null for every other kind. */
   expires_at: Date | null;
+  /** 16-byte salt of the image key that placed the frame (ADR 12); null for any other image. */
+  placement_salt: Uint8Array | null;
+  /** The key version (`user_keys.id`) whose key the salt was mixed into. */
+  placement_key_id: string | null;
   created_at: Date;
 }
 
@@ -76,5 +80,10 @@ export interface UserKeyRow {
   /** Null while the key is the user's active one. */
   revoked_at: Date | null;
   last_used_at: Date | null;
+  /**
+   * The raw key sealed under the API's key encryption key (ADR 12). Null for a key issued before
+   * envelopes and for every key of a user who revoked. Never leaves the API.
+   */
+  wrapped_key: Uint8Array | null;
   created_at: Date;
 }

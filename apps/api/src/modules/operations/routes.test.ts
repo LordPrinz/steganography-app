@@ -392,30 +392,6 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       expect(await errorCode(revoked)).toBe("key_revoked");
     });
 
-    test("someone else's key decodes, but hides nothing and stops working once revoked", async () => {
-      const { ann, client, image, handoff, encode } = await start();
-      const bob = await client("bob@example.com");
-      const bobKey = ((await (await bob.postJson("/keys", {})).json()) as { key: string }).key;
-      const decode = () =>
-        ann.postJson("/operations/decode", { imageId: image.id, method: "auto", key: bobKey });
-
-      // Ann has no key of her own; Bob's is enough to reveal what Bob hid.
-      const ok = await decode();
-      expect(ok.status).toBe(202);
-      const { id } = OperationAccepted.parse(await ok.json());
-      expect(await handoff.getKey(id)).not.toBeNull();
-
-      // Hiding still takes the caller's own key.
-      const foreignEncode = await encode(ann, { key: bobKey });
-      expect(foreignEncode.status).toBe(400);
-      expect(await errorCode(foreignEncode)).toBe("key_invalid");
-
-      expect((await bob.request("DELETE", "/keys/active")).status).toBe(204);
-      const revoked = await decode();
-      expect(revoked.status).toBe(403);
-      expect(await errorCode(revoked)).toBe("key_revoked");
-    });
-
     test("a refused key queues nothing and leaves nothing in Redis", async () => {
       const writes: string[] = [];
       const base = createMemoryStore();
@@ -437,7 +413,6 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       const { ann, client, image } = await start({ kv });
       const bob = await client("bob@example.com");
       const bobKey = ((await (await bob.postJson("/keys", {})).json()) as { key: string }).key;
-      expect((await bob.request("DELETE", "/keys/active")).status).toBe(204);
       const annKey = ((await (await ann.postJson("/keys", {})).json()) as { key: string }).key;
       expect((await ann.request("DELETE", "/keys/active")).status).toBe(204);
       const writesBefore = writes.length;
@@ -446,8 +421,8 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
         ann.postJson("/operations/decode", { imageId: image.id, method: "auto", key });
       const refusals: [string, number, string][] = [
         [annKey, 403, "key_revoked"],
-        [bobKey, 403, "key_revoked"],
         [`sk_${Buffer.alloc(32, 7).toString("base64url")}`, 400, "key_invalid"],
+        [bobKey, 400, "key_invalid"],
         ["sk_short", 400, "invalid_request"],
       ];
       for (const [key, status, code] of refusals) {

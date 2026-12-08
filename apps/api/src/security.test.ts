@@ -1,7 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { hkdfSync } from "node:crypto";
 import zlib from "node:zlib";
-import { ApiError, AuthResponse, OperationAccepted } from "@stego/contracts";
+import {
+  ApiError,
+  AuthResponse,
+  EncodeParams,
+  encodeReceipt,
+  OperationAccepted,
+} from "@stego/contracts";
 import {
   createImageRepository,
   createOperationRepository,
@@ -31,6 +37,7 @@ import { ACCESS_COOKIE, AUTH_RATE_LIMITS, REFRESH_COOKIE } from "./modules/auth/
 import { createAccessTokens } from "./modules/auth/tokens.ts";
 import { EXPERIMENT_RATE_LIMITS } from "./modules/experiments/routes.ts";
 import { IMAGE_RATE_LIMITS } from "./modules/images/routes.ts";
+import { decodeKey } from "./modules/keys/generate.ts";
 import { KEY_RATE_LIMITS } from "./modules/keys/routes.ts";
 import { OPERATION_RATE_LIMITS } from "./modules/operations/routes.ts";
 import { Client } from "./testing/client.ts";
@@ -238,25 +245,16 @@ describe.each(dbBackends)("IDOR (%s)", (_name, backend) => {
       expect(await errorCode(res)).toBe("image_not_found");
     }
 
-    // Someone else's key is not bob's to verify or hide with. It may reveal (decoding takes whichever key the
-    // message was hidden with), but only from bob's own images: ann's image stays a 404.
+    // Someone else's key is as unknown as a made-up one, and nothing gets queued.
     const verify = await bob.postJson("/keys/verify", { key: annKey });
     expect(verify.status).toBe(400);
     expect(await errorCode(verify)).toBe("key_invalid");
-    const hide = await bob.postJson("/operations/encode", {
-      imageId: image.id,
-      layers: [{ method: lsb, message: "x" }],
-      key: annKey,
-    });
-    expect(hide.status).toBe(400);
-    expect(await errorCode(hide)).toBe("key_invalid");
     const keyed = await bob.postJson("/operations/decode", {
       imageId: image.id,
       method: "auto",
       key: annKey,
     });
-    expect(keyed.status).toBe(404);
-    expect(await errorCode(keyed)).toBe("image_not_found");
+    expect(keyed.status).toBe(400);
 
     // Lists show only the caller's own things.
     for (const path of ["/images", "/operations"]) {
@@ -1428,6 +1426,163 @@ describe.each(kvNamed)("Redis holds hashes and ids only (%s)", (_name, { make })
         expect([key, allowed.some((pattern) => pattern.test(key))]).toEqual([key, true]);
       }
     }
+  }, 30_000);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Account keys (ADR 12): the user key and image keys stay out of Postgres, logs, params, results and
+// Redis key names; receipts and key versions are owner-scoped
+// ---------------------------------------------------------------------------------------------------
+describe.each(dbBackends)("account keys and placements (%s)", (_name, backend) => {
+  const forms = (bytes: Uint8Array) => {
+    const buf = Buffer.from(bytes);
+    return [buf.toString("base64"), buf.toString("base64url"), buf.toString("hex")];
+  };
+
+  async function dump(deps: ServerDeps): Promise<string> {
+    if (!sql) {
+      const ops = deps.operations as MemoryOperationRepository;
+      return JSON.stringify(ops);
+    }
+    const tables = (await sql`
+      SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema()
+    `) as { name: string }[];
+    const rows: string[] = [];
+    for (const { name } of tables) {
+      const found = (await sql.unsafe(`SELECT to_jsonb(t)::text AS row FROM "${name}" t`)) as {
+        row: string;
+      }[];
+      rows.push(...found.map(({ row }) => row));
+    }
+    return rows.join("\n");
+  }
+
+  test("no user key or image key in Postgres, params, results, logs or Redis; receipts are owner-scoped", async () => {
+    const recorder = recordingStore(createMemoryStore());
+    const consoleMethods = ["log", "info", "warn", "error", "debug"] as const;
+    const original = Object.fromEntries(consoleMethods.map((m) => [m, console[m]]));
+    const logged: unknown[][] = [];
+    for (const m of consoleMethods) console[m] = (...args: unknown[]) => void logged.push(args);
+    try {
+      const { deps, client } = await boot({ kv: recorder.store, ...(await backend()) });
+      const ann = await client("ann@example.com");
+      const bob = await client("bob@example.com");
+      const issued = (await (await ann.postJson("/keys", {})).json()) as { key: string };
+      const userKey = decodeKey(issued.key) as Uint8Array;
+      await bob.postJson("/keys", {});
+      const image = await ann.uploadMeta(await encodePng(pixels(256, 256)));
+
+      // Encode with no key typed: the account key places the frame; Redis gets only the image key.
+      const encode = OperationAccepted.parse(
+        await (
+          await ann.postJson("/operations/encode", {
+            imageId: image.id,
+            layers: [{ method: lsb, message: SECRET }],
+          })
+        ).json(),
+      );
+      const handoff = createTestMessageHandoff(recorder.store);
+      const imageKey = (await handoff.getKey(encode.id)) as Uint8Array;
+      expect(imageKey).toHaveLength(32);
+      expect(Buffer.from(imageKey).equals(Buffer.from(userKey))).toBe(false);
+      const view = await (await ann.request("GET", `/operations/${encode.id}`)).json();
+      const params = EncodeParams.parse((view as { params: unknown }).params);
+      const placement = params.placement as NonNullable<typeof params.placement>;
+      expect(params.keyed).toBe(true);
+
+      // The receipt opens the decode for its owner only. Bob gets key_invalid on his own image, and nothing is queued.
+      const receipt = encodeReceipt(placement);
+      const decode = await ann.postJson("/operations/decode", {
+        imageId: image.id,
+        method: "auto",
+        receipt,
+      });
+      expect(decode.status).toBe(202);
+      const decodeId = OperationAccepted.parse(await decode.json()).id;
+      expect(await handoff.getKey(decodeId)).toEqual(imageKey);
+
+      const bobImage = await bob.uploadMeta(await encodePng(pixels(64, 64)));
+      const stolen = await bob.postJson("/operations/decode", {
+        imageId: bobImage.id,
+        method: "auto",
+        receipt,
+      });
+      expect(stolen.status).toBe(400);
+      expect(await errorCode(stolen)).toBe("key_invalid");
+      // And ann's image stays 404 to bob, receipt or not.
+      const foreign = await bob.postJson("/operations/decode", {
+        imageId: image.id,
+        method: "auto",
+        receipt,
+      });
+      expect(foreign.status).toBe(404);
+      const bobOps = await (await bob.request("GET", "/operations")).text();
+      expect(bobOps).not.toContain(placement.salt);
+
+      // Neither key shows up anywhere the app writes or answers.
+      const answers = [
+        JSON.stringify(view),
+        await (await ann.request("GET", "/operations")).text(),
+        await (await ann.request("GET", "/keys")).text(),
+        await (await ann.request("GET", `/operations/${decodeId}`)).text(),
+      ];
+      const stored = await dump(deps);
+      const redisKeys = [...recorder.keys].join("\n");
+      const redisValues = recorder.writes.map(({ value }) => value).join("\n");
+      for (const secret of [userKey, imageKey]) {
+        for (const form of forms(secret)) {
+          for (const [where, text] of [
+            ["postgres", stored],
+            ["answers", answers.join("\n")],
+            ["logs", JSON.stringify(logged)],
+            ["redis keys", redisKeys],
+            ["redis values", redisValues],
+          ] as const) {
+            expect([where, text.includes(form)]).toEqual([where, false]);
+          }
+        }
+      }
+      // Redis key names carry operation ids only.
+      for (const key of recorder.keys) {
+        expect([
+          key,
+          /^(ratelimit:[a-z0-9-]+:[0-9a-f]{64}|login-known:[0-9a-f]{64}|op:[0-9a-f-]{36}:(message|key|view|revealed|progress))$/.test(
+            key,
+          ),
+        ]).toEqual([key, true]);
+      }
+    } finally {
+      for (const m of consoleMethods) console[m] = original[m] as never;
+    }
+  }, 30_000);
+
+  test("after a revoke every receipt and placement is key_revoked; after a rotation old receipts still work", async () => {
+    const { client } = await boot(await backend());
+    const ann = await client("ann@example.com");
+    await ann.postJson("/keys", {});
+    const image = await ann.uploadMeta(await encodePng(pixels(128, 128)));
+    const encoded = OperationAccepted.parse(
+      await (
+        await ann.postJson("/operations/encode", {
+          imageId: image.id,
+          layers: [{ method: lsb, message: "x" }],
+        })
+      ).json(),
+    );
+    const view = (await (await ann.request("GET", `/operations/${encoded.id}`)).json()) as {
+      params: unknown;
+    };
+    const receipt = encodeReceipt(EncodeParams.parse(view.params).placement as never);
+    const decodeWith = () =>
+      ann.postJson("/operations/decode", { imageId: image.id, method: "auto", receipt });
+
+    expect((await ann.postJson("/keys/rotate", {})).status).toBe(200);
+    expect((await decodeWith()).status).toBe(202);
+
+    expect((await ann.request("DELETE", "/keys/active")).status).toBe(204);
+    const revoked = await decodeWith();
+    expect(revoked.status).toBe(403);
+    expect(await errorCode(revoked)).toBe("key_revoked");
   }, 30_000);
 });
 

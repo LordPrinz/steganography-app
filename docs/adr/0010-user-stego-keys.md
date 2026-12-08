@@ -1,7 +1,12 @@
 # 10. User steganography keys
 
-- **Status:** accepted
+- **Status:** accepted; superseded in part by [ADR 12](0012-per-image-placement-keys.md)
 - **Date:** 2026-12-04
+
+> ADR 12 changes three things here. The API keeps each key sealed under a key encryption key, so encode and
+> decode use the account key without the user typing it, with a key derived per image. Rotation keeps older
+> versions readable. Revocation wipes every version and is the cutoff. The parts below marked
+> "superseded in part" describe the typed-key (legacy) path, which still works as written.
 
 ## Context
 
@@ -26,8 +31,8 @@ key changes embedding, and how it travels to the worker.
 - A key is 32 bytes from `crypto.getRandomValues`, shown to the user once as `sk_` followed by
   base64url. The server keeps only `key_hash`, the SHA-256 of the raw 32 bytes in lowercase hex.
 - A fast hash is enough here, unlike for passwords: the key has 256 random bits, so there is nothing
-  to guess and a slow hash would add cost without adding safety. The hash is only used to check a
-  presented key: that it is the user's active key (encode) or any issued, unrevoked key (decode).
+  to guess and a slow hash would add cost without adding safety. The hash is only used to check that
+  a presented key is the user's active key.
 - Table `user_keys`: `id`, `user_id` (cascade on user delete), `key_hash` (unique, must be 64 hex
   characters), `fingerprint` (generated, first 8 hex characters of the hash, shown in the UI),
   `rotated_from` (previous key), `revoked_at`, `last_used_at`, `created_at`.
@@ -37,8 +42,8 @@ key changes embedding, and how it travels to the worker.
   one. Revoked rows stay, so `rotated_from` keeps the history and the API can tell a revoked key from
   an unknown one.
 - `@stego/db` exposes `createUserKeyRepository(sql)`: `issue`, `findActiveByUser`,
-  `findByUserAndHash(userId, keyHash)` (owner-scoped), `findByHash(keyHash)` (any owner, for decoding),
-  `revokeActive`, `rotate`, `markUsed` (writes at most once a minute). Writes return discriminated results, as `RefreshTokenRepository.rotate` does:
+  `findByUserAndHash(userId, keyHash)` (owner-scoped), `revokeActive`, `rotate`, `markUsed` (writes
+  at most once a minute). Writes return discriminated results, as `RefreshTokenRepository.rotate` does:
   `issue` gives `issued | has_active | hash_taken`, `rotate` gives `rotated | no_active | hash_taken`,
   `revokeActive` gives `revoked | no_active`. Hashing stays with the caller, as for refresh tokens.
 
@@ -56,11 +61,9 @@ key changes embedding, and how it travels to the worker.
   the first encode. It runs `checkUserKey`, which does not touch `last_used_at`: a check at sign-in is not use
   of the key, and the field should keep meaning "last encode or decode".
 - Issue, rotate and revoke share a per-user rate limit (20 per hour). `verifyUserKey(userId, rawKey)` in
-  `apps/api/src/modules/keys/service.ts` is what encode (#57) calls; it answers `key_invalid` for a
+  `apps/api/src/modules/keys/service.ts` is what encode and decode (#57) call; it answers `key_invalid` for a
   malformed or unknown key and `key_revoked` for a revoked one, and updates `last_used_at` on success.
-  `checkUserKey` gives the same verdict without that update. Decode calls `checkIssuedKey(rawKey)`, which
-  gives the same verdicts for a key of any user without writing, and `markUsed(keyId)` once the image
-  and method checks have passed.
+  `checkUserKey` gives the same verdict without that update.
 
 **Key placement (#57)**
 
@@ -82,18 +85,13 @@ key changes embedding, and how it travels to the worker.
 - The permutation is not encryption. It hides where the bits are, not what they say; a frame read
   from the right slots is still plain. Encrypting the payload is out of scope here.
 
-**Transport (#56, #57)**
+**Transport (#56, #57)** (superseded in part by ADR 12: without a typed key the account key is used)
 
-- The user sends the key with each keyed encode and decode request. An encode needs the user's own
-  **active** key: the API hashes it and looks it up with `findByUserAndHash` for the authenticated user.
-  A decode needs the key the message was hidden with, which may be someone else's: the owner of an image
-  can hand the key to another person so they can read it. The API looks the hash up with `findByHash`
-  across all users and accepts any issued key that is not revoked, whoever owns it (amended 2026-12-07;
-  first version required the caller's own key for decoding too). Both paths reject a revoked key with
-  `key_revoked`, because issue #59 requires that a revoked key never reveals content, and an unknown or
-  malformed one with `key_invalid`. On decode, `key_revoked` tells the caller only that the key they
-  already hold was issued and then revoked; it names no owner, and a caller cannot guess a 256-bit key to
-  probe with.
+- The user sends the key with each encode and each decode request. Both need the user's **active**
+  key, because issue #59 requires that a revoked key never reveals content. The API hashes the key and
+  looks it up with `findByUserAndHash` for the authenticated user. A revoked key is rejected with
+  `key_revoked`, an unknown one with `key_invalid`. Both answers go only to the authenticated owner and
+  are about that owner's own keys, so they say nothing about other users.
 - The raw key goes to the worker only through Redis under `op:{operationId}:key`, next to
   `op:{operationId}:message` (`packages/kv/src/handoff.ts`), with the same short TTL as the message. The
   worker or API deletes it when the job reaches a terminal state. It is never written to Postgres
@@ -107,9 +105,12 @@ key changes embedding, and how it travels to the worker.
 
 ## Consequences
 
+(The first two points are superseded in part by ADR 12: the server keeps an envelope of each key issued after
+it, and rotation keeps older versions readable.)
+
 - A lost key cannot be recovered: the server has only its hash. Messages hidden with it can no longer
   be read; the UI has to say so when it shows the key.
-- Rotation is a deliberate cutoff. Decoding needs an unrevoked key, so images encoded with an old key can
+- Rotation is a deliberate cutoff. Decoding needs the active key, so images encoded with an old key can
   no longer be decoded through the app after rotation or revocation, even if the user still has the old
   key. The images are not touched; the app just refuses to reveal them. Users who want to keep access
   must re-encode before rotating. Revoked hashes stay in the table so the API can tell `key_revoked`
@@ -118,11 +119,8 @@ key changes embedding, and how it travels to the worker.
   to the attacker.
 - No oracle for message existence: a frame error from a wrong placement looks the same as a clean
   image with no message. The distinct `key_revoked` and `key_invalid` errors are checked before any
-  decoding and depend only on the key the caller presents, not on the image, so they do not reveal
-  whether an image holds a message or who owns it.
-- `last_used_at` counts decodes by anyone holding the key, not only by its owner, so the key page's
-  "Last used" can show a decode by someone the owner gave the key to. It is written only once the
-  request passed every check, so a refused request does not touch it.
+  decoding and concern only the caller's own keys, so they do not reveal whether an image holds a
+  message or who owns it.
 
 ## Engine mapping (#57)
 
@@ -187,8 +185,8 @@ unchanged. `createMethod(selection, key?)` builds it for a request.
   Koch-Zhao 0, DWT-QIM 0), 36 ms for LSB on an image with no keyed message. Hiding a short message at 4096 x 4096:
   Koch-Zhao 2 ms plain, 6 ms keyed; DWT-QIM 571 ms plain, 1 ms keyed; LSB 5 ms plain, 82 ms keyed.
 - **Transport.** `encode` and `decode` requests take an optional `key`. The API checks it with
-  `verifyUserKey` (encode, owner-scoped) or `checkIssuedKey` (decode, any owner), puts the 32 bytes into
-  Redis under `op:{id}:key` with the message TTL, and stores only `keyed: true` in `operations.params`. `MessageHandoff.deleteMessage` drops the message and the key
+  `verifyUserKey`, puts the 32 bytes into Redis under `op:{id}:key` with the message TTL, and stores only
+  `keyed: true` in `operations.params`. `MessageHandoff.deleteMessage` drops the message and the key
   together, when the job ends for good or was never created. The worker reads the key with
   `JobContext.key()` (`key_expired`, not retried, when it is gone), and builds every method of the job with
   it, including each method that `"auto"` tries. A decode that sets `keyed` needs the key even when the image
@@ -204,9 +202,7 @@ unchanged. `createMethod(selection, key?)` builds it for a request.
   `sessionStorage`, not a cookie, not the TanStack Query cache. A reload or a closed tab forgets it, and so does
   signing out. The cost is that the user types the key again after a reload; the gain is that no script or
   extension reading web storage, and no other tab, can find it. The key page and the sign-in form fill the
-  store, and the encode and decode forms start from it. The encode form has a "Hide with my key" checkbox,
-  on by default when a key is remembered; unticked, the message is hidden without a key. The decode form
-  takes any key, so a user can paste one someone else gave them.
+  store, and the encode and decode forms start from it.
 - **Sign-in.** The key field is optional. After a successful login the form calls `/keys/verify`. A bad key
   does not undo the sign-in: the user stays signed in, sees why the key failed and can fix it or continue
   without one.

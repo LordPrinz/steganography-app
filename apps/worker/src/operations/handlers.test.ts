@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { AUTO_SELECTIONS, type DecodeResult, type EncodeResult } from "@stego/contracts";
+import {
+  AUTO_SELECTIONS,
+  type DecodeResult,
+  decodeReceipt,
+  type EncodeResult,
+} from "@stego/contracts";
 import { type ClaimedJob, JobError, type OperationType, type OperationView } from "@stego/db";
 import { createMemoryImageRepository } from "@stego/db/testing";
+import { deriveImageKey } from "@stego/engine";
 import { decodePng, encodePng } from "@stego/image-io";
 import { createMemoryObjectStore, newImageKey, type ObjectStore } from "@stego/storage";
 import type { JobContext, JobHandler } from "../handlers.ts";
@@ -454,6 +460,77 @@ describe("keyed jobs", () => {
       expect(JSON.stringify(result)).not.toContain("attack");
     },
   );
+
+  describe("with an account placement (ADR 12)", () => {
+    const salt = Uint8Array.from({ length: 16 }, (_, i) => 7 * i);
+    const placement = {
+      keyId: crypto.randomUUID(),
+      salt: Buffer.from(salt).toString("base64url"),
+    };
+    const imageKey = deriveImageKey(KEY, salt);
+
+    test("the stego row records the placement and the result carries the receipt", async () => {
+      const f = fixture();
+      const source = await f.addImage(noise(256, 256));
+      const layers = [lsb, { id: "dct-koch-zhao", params: {} }];
+      const job = f.job("encode", source.id, { layers, keyed: true, placement });
+      const handler = createEncodeHandler(f);
+      const result = (await handler(job, f.context(["one", "two"], imageKey))) as EncodeResult;
+      expect(decodeReceipt(result.receipt ?? "")).toEqual(placement);
+
+      const stegoId = (f.attached.at(-1) as [string, string])[1];
+      const row = await f.images.findOwned(USER, stegoId);
+      expect(row?.placement_key_id).toBe(placement.keyId);
+      expect(row?.placement_salt).toEqual(salt);
+      expect(await f.images.findPlacementBySha(USER, row?.sha256 as string)).toEqual({
+        keyId: placement.keyId,
+        salt,
+      });
+
+      // A retry of the same job (same params, same salt) stores nothing new and answers the same receipt.
+      f.puts.length = 0;
+      const again = (await handler(job, f.context(["one", "two"], imageKey))) as EncodeResult;
+      expect(f.puts).toEqual([]);
+      expect(again.receipt).toBe(result.receipt as string);
+
+      // Both layers come back with the image key; the bare user key reads nothing.
+      const decode = createDecodeHandler(f);
+      await decode(
+        f.job("decode", stegoId, { method: layers, keyed: true, placement }),
+        f.context(null, imageKey),
+      );
+      expect(f.revealed).toEqual([{ lsb: "one", "dct-koch-zhao": "two" }]);
+      f.revealed.length = 0;
+      const wrong = (await decode(
+        f.job("decode", stegoId, { method: "auto", keyed: true }),
+        f.context(null, KEY),
+      )) as DecodeResult;
+      expect(wrong.found).toEqual([]);
+      expect(JSON.stringify(result)).not.toContain(Buffer.from(imageKey).toString("base64url"));
+    });
+
+    test("a placement without keyed, or with a malformed salt, is invalid_params", async () => {
+      const f = fixture();
+      const source = await f.addImage();
+      const handler = createEncodeHandler(f);
+      expect(
+        await code(handler(f.job("encode", source.id, { layers: [lsb], placement }), f.context())),
+      ).toBe("invalid_params");
+      expect(
+        await code(
+          handler(
+            f.job("encode", source.id, {
+              layers: [lsb],
+              keyed: true,
+              placement: { ...placement, salt: "short" },
+            }),
+            f.context(SECRET, imageKey),
+          ),
+        ),
+      ).toBe("invalid_params");
+      expect(f.attached).toEqual([]);
+    });
+  });
 
   test("a keyed job without its key fails for good with key_expired", async () => {
     const f = fixture();

@@ -38,19 +38,6 @@ export function userKeyRepositoryContract(
       }
     });
 
-    test("lookup by hash alone finds the key whoever owns it, revoked included", async () => {
-      const { keys, newUser } = await setup();
-      const [a, b] = [await newUser(), await newUser()];
-      await keys.issue(a as string, hashOf(1));
-      await keys.issue(b as string, hashOf(2));
-      await keys.revokeActive(b as string);
-      expect((await keys.findByHash(hashOf(1)))?.user_id).toBe(a as string);
-      const revoked = await keys.findByHash(hashOf(2));
-      expect(revoked?.user_id).toBe(b as string);
-      expect(revoked?.revoked_at).toBeInstanceOf(Date);
-      expect(await keys.findByHash(hashOf(3))).toBeNull();
-    });
-
     test("a hash that one user holds can never be issued to another, even once revoked", async () => {
       const { keys, newUser } = await setup();
       const [a, b] = [await newUser(), await newUser()];
@@ -106,6 +93,65 @@ export function userKeyRepositoryContract(
       expect(again.status === "issued" && again.key.rotated_from).toBeNull();
       expect((await keys.findActiveByUser(user))?.key_hash).toBe(hashOf(2));
       expect((await keys.findByUserAndHash(user, hashOf(1)))?.revoked_at).toBeInstanceOf(Date);
+    });
+
+    test("envelopes are stored under the id the caller sealed them for", async () => {
+      const { keys, newUser } = await setup();
+      const user = await newUser();
+      const first = { id: crypto.randomUUID(), wrappedKey: new Uint8Array(60).fill(1) };
+      const issued = await keys.issue(user, hashOf(1), first);
+      expect(issued.status === "issued" && issued.key.id).toBe(first.id);
+      expect((await keys.findOwnedById(user, first.id))?.wrapped_key).toEqual(first.wrappedKey);
+
+      const second = { id: crypto.randomUUID(), wrappedKey: new Uint8Array(60).fill(2) };
+      const rotated = await keys.rotate(user, hashOf(2), second);
+      expect(rotated.status === "rotated" && rotated.key.id).toBe(second.id);
+      // Rotation retires the old key but keeps its envelope, so its images stay readable.
+      const old = await keys.findOwnedById(user, first.id);
+      expect(old?.revoked_at).toBeInstanceOf(Date);
+      expect(old?.wrapped_key).toEqual(first.wrappedKey);
+
+      // A legacy key has no envelope.
+      const legacyUser = await newUser();
+      const legacy = await keys.issue(legacyUser, hashOf(3));
+      expect(legacy.status === "issued" && legacy.key.wrapped_key).toBeNull();
+    });
+
+    test("findOwnedById and listByUser never return another user's key", async () => {
+      const { keys, newUser } = await setup();
+      const [a, b] = [await newUser(), await newUser()];
+      const issued = await keys.issue(a as string, hashOf(1));
+      const id = issued.status === "issued" ? issued.key.id : "";
+      await keys.rotate(a as string, hashOf(2));
+      await keys.issue(b as string, hashOf(3));
+      expect(await keys.findOwnedById(b as string, id)).toBeNull();
+      expect(await keys.findOwnedById(a as string, crypto.randomUUID())).toBeNull();
+
+      const versions = await keys.listByUser(a as string);
+      expect(versions.map((k) => k.key_hash)).toEqual([hashOf(2), hashOf(1)]);
+      expect(versions.every((k) => k.user_id === a)).toBe(true);
+      expect(await keys.listByUser(crypto.randomUUID())).toEqual([]);
+    });
+
+    test("revoke wipes the envelope of every key of the user and of no one else", async () => {
+      const { keys, newUser } = await setup();
+      const [a, b] = [await newUser(), await newUser()];
+      const sealed = (n: number) => ({
+        id: crypto.randomUUID(),
+        wrappedKey: new Uint8Array(60).fill(n),
+      });
+      await keys.issue(a as string, hashOf(1), sealed(1));
+      await keys.rotate(a as string, hashOf(2), sealed(2));
+      await keys.issue(b as string, hashOf(3), sealed(3));
+
+      expect((await keys.revokeActive(a as string)).status).toBe("revoked");
+      for (const key of await keys.listByUser(a as string)) {
+        expect(key.wrapped_key).toBeNull();
+        expect(key.revoked_at).toBeInstanceOf(Date);
+      }
+      expect((await keys.findActiveByUser(b as string))?.wrapped_key).toEqual(
+        new Uint8Array(60).fill(3),
+      );
     });
 
     test("a refused issue or rotate leaves no extra key behind", async () => {

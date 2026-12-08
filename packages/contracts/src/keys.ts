@@ -20,6 +20,27 @@ export const KeyStatus = z.object({
 });
 export type KeyStatus = z.infer<typeof KeyStatus>;
 
+/**
+ * One version of the user's key (ADR 12). `active` is the key in use; `retired` was rotated away but keeps
+ * its envelope, so images placed with it still decode; `revoked` can decode nothing any more. `sealed` is
+ * false for a key issued before envelopes: it works only when typed in (legacy), so rotate it to use
+ * the account key.
+ */
+export const KeyVersion = z.object({
+  id: z.uuid(),
+  fingerprint: z.string().regex(/^[0-9a-f]{8}$/),
+  status: z.enum(["active", "retired", "revoked"]),
+  sealed: z.boolean(),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+  /** The version this one replaced on rotation. */
+  rotatedFrom: z.uuid().nullable(),
+});
+export type KeyVersion = z.infer<typeof KeyVersion>;
+
+export const KeyVersionList = z.object({ versions: z.array(KeyVersion) });
+export type KeyVersionList = z.infer<typeof KeyVersionList>;
+
 /** Error codes for a presented key that is not the caller's active key (ADR 10). */
 export const KeyErrorCode = z.enum(["key_invalid", "key_revoked"]);
 export type KeyErrorCode = z.infer<typeof KeyErrorCode>;

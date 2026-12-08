@@ -5,7 +5,7 @@
 # Next resolves its rewrites (/api and /storage) at build time, so API_URL and STORAGE_URL are build arguments.
 # Base images are pinned by digest (tag plus digest in every FROM); Dependabot bumps both.
 
-FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
 
 FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun

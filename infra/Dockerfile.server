@@ -6,7 +6,7 @@
 # Base images are pinned by digest (tag plus digest in every FROM); Dependabot bumps both.
 
 # --- build: C compiler for @stego/native, then bun build --compile ---
-FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS build
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
@@ -55,7 +55,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 CMD ["stego-worker"]
 
 # Release step: applies pending migrations and exits. Needs only DATABASE_URL.
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS migrate
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS migrate
 WORKDIR /app
 COPY --from=build /out/migrate/ ./
 USER bun

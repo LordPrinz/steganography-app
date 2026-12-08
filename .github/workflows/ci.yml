@@ -209,6 +209,7 @@ jobs:
           DATABASE_URL=postgres://stego:stego@localhost:5432/stego
           JWT_SECRET=$(openssl rand -base64 48)
           HANDOFF_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          KEY_ENCRYPTION_KEY=$(openssl rand -base64 32)
           APP_ORIGIN=http://localhost:3000
           TRUSTED_PROXIES=127.0.0.1,::1
           REDIS_URL=redis://localhost:6379/0
@@ -229,7 +230,7 @@ jobs:
         working-directory: tools/e2e
       - name: Upload the report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: |

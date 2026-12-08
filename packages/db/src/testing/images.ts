@@ -33,6 +33,8 @@ export function createMemoryImageRepository(): ImageRepository {
         size_bytes: image.sizeBytes,
         sha256: image.sha256,
         expires_at: null,
+        placement_salt: image.placement ? new Uint8Array(image.placement.salt) : null,
+        placement_key_id: image.placement?.keyId ?? null,
         created_at: new Date(),
       };
       images.set(row.id, row);
@@ -61,6 +63,8 @@ export function createMemoryImageRepository(): ImageRepository {
         size_bytes: image.sizeBytes,
         sha256: image.sha256,
         expires_at: new Date(now + ttlMs),
+        placement_salt: null,
+        placement_key_id: null,
         created_at: new Date(),
       };
       images.set(row.id, row);
@@ -91,6 +95,29 @@ export function createMemoryImageRepository(): ImageRepository {
     async findOwned(userId, id) {
       const row = owned(userId, id);
       return row && { ...row };
+    },
+
+    async findPlacementBySha(userId, sha256) {
+      const newest = [...images.values()]
+        .filter(
+          (row) =>
+            row.user_id === userId &&
+            row.sha256 === sha256 &&
+            row.placement_salt !== null &&
+            row.placement_key_id !== null,
+        )
+        // Newest wins; a tie in the same millisecond goes to the later insert, as with Postgres's later now().
+        .reduce<ImageRow | undefined>(
+          (best, row) =>
+            !best || row.created_at.getTime() >= best.created_at.getTime() ? row : best,
+          undefined,
+        );
+      return newest
+        ? {
+            keyId: newest.placement_key_id as string,
+            salt: new Uint8Array(newest.placement_salt as Uint8Array),
+          }
+        : null;
     },
 
     async listPage(userId, { limit, after }) {

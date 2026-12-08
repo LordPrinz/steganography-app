@@ -11,10 +11,18 @@ export interface NewImage {
   height: number;
   sizeBytes: number;
   sha256: string;
+  /** For a `stego` image placed with an account key: the key version and the image's salt (ADR 12). */
+  placement?: Placement;
+}
+
+/** Which key version and salt placed a stego image's frame. Neither is secret. */
+export interface Placement {
+  keyId: string;
+  salt: Uint8Array;
 }
 
 /** An attacked image of the robustness lab; it has no quota and expires. */
-export type NewVariant = Omit<NewImage, "kind">;
+export type NewVariant = Omit<NewImage, "kind" | "placement">;
 
 /** Position in a user's gallery. */
 export type ImageCursor = KeysetCursor;
@@ -64,6 +72,11 @@ export interface ImageRepository {
   /** What the user's quota counts: variants are left out. */
   usage(userId: string): Promise<ImageUsage>;
   findOwned(userId: string, id: string): Promise<ImageRow | null>;
+  /**
+   * The placement of the user's newest image with this content hash that has one, or null. Lets a
+   * decode of a re-uploaded copy of a stego image find its salt. Owner-scoped.
+   */
+  findPlacementBySha(userId: string, sha256: string): Promise<Placement | null>;
   /** Newest first, variants left out. `limit` rows after `after` (the start when omitted). */
   listPage(userId: string, options: { limit: number; after?: ImageCursor }): Promise<ImagePage>;
   /** Deletes the row and returns it (the caller removes the object), or null when not the user's. */
@@ -71,6 +84,11 @@ export interface ImageRepository {
 }
 
 type ImageRowWithCursor = ImageRow & { cursor_at: string };
+
+/** Bun returns bytea as a Buffer; callers and the in-memory fake see a plain Uint8Array. */
+function toRow<Row extends ImageRow>(row: Row): Row {
+  return { ...row, placement_salt: row.placement_salt && new Uint8Array(row.placement_salt) };
+}
 
 async function readUsage(sql: SQL, userId: string): Promise<ImageUsage> {
   // sum() of an integer column is a bigint, which Bun returns as a string.
@@ -92,12 +110,14 @@ export function createImageRepository(sql: SQL): ImageRepository {
           return null;
         }
         const [row] = await tx<ImageRow[]>`
-          INSERT INTO images (user_id, kind, storage_key, format, width, height, size_bytes, sha256)
+          INSERT INTO images (user_id, kind, storage_key, format, width, height, size_bytes, sha256,
+                              placement_key_id, placement_salt)
           VALUES (${image.userId}, ${image.kind}, ${image.storageKey}, ${image.format}, ${image.width},
-                  ${image.height}, ${image.sizeBytes}, ${image.sha256})
+                  ${image.height}, ${image.sizeBytes}, ${image.sha256},
+                  ${image.placement?.keyId ?? null}, ${image.placement?.salt ?? null})
           RETURNING *
         `;
-        return row as ImageRow;
+        return toRow(row as ImageRow);
       });
     },
 
@@ -119,17 +139,20 @@ export function createImageRepository(sql: SQL): ImageRepository {
                   ${new Date(now + ttlMs).toISOString()}::timestamptz)
           RETURNING *
         `;
-        return row as ImageRow;
+        return toRow(row as ImageRow);
       });
     },
 
-    listExpired: (now, limit, after) => sql<ImageRow[]>`
-      SELECT * FROM images
-      WHERE expires_at IS NOT NULL AND expires_at <= ${now.toISOString()}::timestamptz
-        ${after ? sql`AND (expires_at, id) > (${after.expiresAt.toISOString()}::timestamptz, ${after.id}::uuid)` : sql``}
-      ORDER BY expires_at, id
-      LIMIT ${limit}
-    `,
+    async listExpired(now, limit, after) {
+      const rows = await sql<ImageRow[]>`
+        SELECT * FROM images
+        WHERE expires_at IS NOT NULL AND expires_at <= ${now.toISOString()}::timestamptz
+          ${after ? sql`AND (expires_at, id) > (${after.expiresAt.toISOString()}::timestamptz, ${after.id}::uuid)` : sql``}
+        ORDER BY expires_at, id
+        LIMIT ${limit}
+      `;
+      return rows.map(toRow);
+    },
 
     usage: (userId) => readUsage(sql, userId),
 
@@ -137,7 +160,18 @@ export function createImageRepository(sql: SQL): ImageRepository {
       const [row] = await sql<ImageRow[]>`
         SELECT * FROM images WHERE id = ${id} AND user_id = ${userId}
       `;
-      return row ?? null;
+      return row ? toRow(row) : null;
+    },
+
+    async findPlacementBySha(userId, sha256) {
+      const [row] = await sql<{ placement_key_id: string; placement_salt: Uint8Array }[]>`
+        SELECT placement_key_id, placement_salt FROM images
+        WHERE user_id = ${userId} AND sha256 = ${sha256}
+          AND placement_salt IS NOT NULL AND placement_key_id IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 1
+      `;
+      return row ? { keyId: row.placement_key_id, salt: new Uint8Array(row.placement_salt) } : null;
     },
 
     async listPage(userId, { limit, after }) {
@@ -154,7 +188,7 @@ export function createImageRepository(sql: SQL): ImageRepository {
       const page = rows.slice(0, limit);
       const last = rows.length > limit ? page.at(-1) : undefined;
       return {
-        images: page.map(({ cursor_at: _, ...row }) => row),
+        images: page.map(({ cursor_at: _, ...row }) => toRow(row)),
         next: last ? { createdAt: last.cursor_at, id: last.id } : null,
       };
     },
@@ -163,7 +197,7 @@ export function createImageRepository(sql: SQL): ImageRepository {
       const [row] = await sql<ImageRow[]>`
         DELETE FROM images WHERE id = ${id} AND user_id = ${userId} RETURNING *
       `;
-      return row ?? null;
+      return row ? toRow(row) : null;
     },
   };
 }

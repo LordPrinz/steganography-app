@@ -19,8 +19,6 @@ interface KeyFieldProps {
   readOnly?: boolean;
   autoFocus?: boolean;
   name?: string;
-  /** Marks the label "(optional)". Default true. */
-  optional?: boolean;
 }
 
 /**
@@ -38,7 +36,6 @@ export function KeyField({
   readOnly,
   autoFocus,
   name = "stego-key",
-  optional = true,
 }: KeyFieldProps) {
   const id = useId();
   const [shown, setShown] = useState(false);
@@ -48,8 +45,7 @@ export function KeyField({
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>
-        {label}
-        {optional && <span className="font-normal text-muted-foreground">(optional)</span>}
+        {label} <span className="font-normal text-muted-foreground">(optional)</span>
       </Label>
       <div className="relative">
         <Input
