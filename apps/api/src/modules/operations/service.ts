@@ -72,7 +72,10 @@ export class MessageTooLargeError extends Error {
   }
 }
 
-/** The presented key is not the caller's active key. The code is the API's error code. */
+/**
+ * The presented key or placement is refused: on encode, a typed key that is not the caller's active key; on
+ * decode, a key nobody was issued, a revoked one, or a placement the caller cannot open. The code is the API's.
+ */
 export class KeyRejectedError extends Error {
   override readonly name = "KeyRejectedError";
 
@@ -167,8 +170,11 @@ export interface OperationServiceDeps {
     MessageHandoff,
     "putMessages" | "putKey" | "deleteMessage" | "getRevealed" | "deleteRevealed"
   >;
-  /** Checks a presented key (ADR 10) and opens the account key (ADR 12). */
-  keys: Pick<KeyService, "verifyUserKey" | "resolveAccountKey">;
+  /**
+   * Checks a typed key (ADR 10: the caller's own to hide, anyone's issued key to reveal) and opens the
+   * account key (ADR 12).
+   */
+  keys: Pick<KeyService, "verifyUserKey" | "resolveAccountKey" | "checkIssuedKey" | "markUsed">;
   /**
    * Refuse an encode without a key when the user has no account key, instead of hiding unkeyed
    * (`AccountKeyRequiredError`). Off by default (ADR 12).
@@ -293,13 +299,26 @@ export function createOperationService({
     return decodeKey(rawKey) as Uint8Array;
   }
 
+  function placementSalt(placement: Placement): Uint8Array {
+    const salt = decodeSalt(placement.salt);
+    if (!salt) throw new KeyRejectedError("key_invalid");
+    return salt;
+  }
+
+  /** A typed key of any user, for a decode; throws `KeyRejectedError` for an unknown or revoked one. */
+  async function issuedKey(rawKey: string) {
+    const checked = await keys.checkIssuedKey(rawKey);
+    if (!checked.ok) throw new KeyRejectedError(checked.error);
+    // checkIssuedKey found its hash, so it decodes.
+    return { ...checked, bytes: decodeKey(rawKey) as Uint8Array };
+  }
+
   /**
    * The image key for `placement`, from the user's own key version it names (ADR 12). Throws
    * `KeyRejectedError`: `key_invalid` when the version is not the user's, `key_revoked` after a revoke.
    */
   async function imageKey(userId: string, placement: Placement): Promise<Uint8Array> {
-    const salt = decodeSalt(placement.salt);
-    if (!salt) throw new KeyRejectedError("key_invalid");
+    const salt = placementSalt(placement);
     const resolved = await keys.resolveAccountKey(userId, placement.keyId);
     if (!resolved.ok) {
       throw new KeyRejectedError(resolved.error === "key_revoked" ? "key_revoked" : "key_invalid");
@@ -421,15 +440,19 @@ export function createOperationService({
   }
 
   return {
-    async encode(userId, { imageId, layers, key }) {
+    async encode(userId, { imageId, layers, key, keyed }) {
+      if (keyed === false && requireAccountKey) {
+        throw new AccountKeyRequiredError("An account key is required to encode");
+      }
       let keyBytes = await checkedKey(userId, key);
       const image = await ownedImage(userId, imageId);
       const selections = layers.map(({ method }) => method);
       checkLayerCapacity(image, layers, true);
       // No typed key: the account key places the frame with a key of this image's own (ADR 12). The salt is
       // drawn once here and stored in params, so a retried job hides at the same positions.
+      // `keyed: false` asks for no key at all.
       let placement: Placement | undefined;
-      if (keyBytes === null) {
+      if (keyBytes === null && keyed !== false) {
         const account = await keys.resolveAccountKey(userId);
         if (account.ok) {
           const salt = crypto.getRandomValues(new Uint8Array(PLACEMENT_SALT_BYTES));
@@ -439,7 +462,7 @@ export function createOperationService({
           } finally {
             account.key.fill(0);
           }
-        } else if (requireAccountKey) {
+        } else if (requireAccountKey || keyed === true) {
           throw new AccountKeyRequiredError("An account key is required to encode");
         }
       }
@@ -463,13 +486,34 @@ export function createOperationService({
     },
 
     async decode(userId, { imageId, method, key, receipt }) {
-      const typedKey = await checkedKey(userId, key);
+      // A typed key may be someone else's: revealing takes whichever key the message was hidden with.
+      const typed = key === undefined ? null : await issuedKey(key);
       const image = await ownedImage(userId, imageId, { allowVariant: true });
       const selections = method === "auto" ? [] : Array.isArray(method) ? method : [method];
       for (const selection of selections) buildMethod(selection);
-      // A recorded placement wins over a typed key: the image was hidden with the account key (ADR 12).
+      // A recorded placement (or a receipt) wins over the legacy path: the image was hidden with an account key
+      // (ADR 12). A typed key of the version it names opens it without the caller owning that version, which is
+      // how someone given the key and the receipt reads the image. Any other placement needs the caller's own.
       const placement = await findPlacement(userId, image, receipt);
-      const keyBytes = placement ? await imageKey(userId, placement) : typedKey;
+      let keyBytes: Uint8Array | null = null;
+      let usedKeyId: string | null = null;
+      if (placement && typed?.keyId === placement.keyId) {
+        try {
+          keyBytes = deriveImageKey(typed.bytes, placementSalt(placement));
+        } finally {
+          typed.bytes.fill(0);
+        }
+        usedKeyId = typed.keyId;
+      } else if (placement) {
+        keyBytes = await imageKey(userId, placement);
+      } else if (typed) {
+        // The legacy path places with the raw key, and ADR 10 lets only a key still active reveal.
+        if (typed.status !== "active") throw new KeyRejectedError("key_revoked");
+        keyBytes = typed.bytes;
+        usedKeyId = typed.keyId;
+      }
+      // Recorded only now: the key may be someone else's, and a refused request must not show on their key page.
+      if (usedKeyId) await keys.markUsed(usedKeyId);
       const params: DecodeParams = {
         method,
         ...(keyBytes && { keyed: true as const }),

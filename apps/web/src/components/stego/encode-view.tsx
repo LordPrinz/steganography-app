@@ -9,7 +9,7 @@ import {
   OperationAccepted,
   type StegoMethod,
 } from "@stego/contracts";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Check,
   Copy,
@@ -24,7 +24,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
-import { KeyCard } from "@/components/keys/key-card.tsx";
+import { type AccountKeyState, HideKeyCard } from "@/components/keys/key-card.tsx";
 import { CapacityMeter } from "@/components/stego/capacity-meter.tsx";
 import { ImageCompare } from "@/components/stego/image-compare.tsx";
 import { ImagePicker } from "@/components/stego/image-picker.tsx";
@@ -45,12 +45,11 @@ import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
-import { useKeyDraft } from "@/hooks/use-key-draft.ts";
 import { isFinished, useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
 import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
-import { keyRefusalMessage } from "@/lib/key-errors.ts";
+import { fetchKeyVersions, KEY_VERSIONS_QUERY_KEY } from "@/lib/key-api.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { capacityRefusal, requestErrorMessage } from "@/lib/operation-errors.ts";
 import { receiptFileContent, receiptFilename } from "@/lib/receipt.ts";
@@ -96,7 +95,19 @@ function EncodeForm({
   const { image, setImage, loading, notFound } = usePickedImage(initialImageId);
   const [layers, setLayers] = useState<LayerDraft[]>(() => [newLayer("lsb")]);
   const cooldown = useCooldown();
-  const keyDraft = useKeyDraft();
+  const versions = useQuery({ queryKey: KEY_VERSIONS_QUERY_KEY, queryFn: fetchKeyVersions });
+  const active = versions.data?.find((v) => v.status === "active");
+  // A failed lookup leaves the choice to the API: the default request still uses the account key if there is one.
+  const account: AccountKeyState = versions.isPending
+    ? "loading"
+    : versions.isError
+      ? "sealed"
+      : !active
+        ? "none"
+        : active.sealed
+          ? "sealed"
+          : "legacy";
+  const [keyed, setKeyed] = useState(true);
 
   const submit = useMutation({
     mutationFn: (body: EncodeRequest) =>
@@ -123,11 +134,10 @@ function EncodeForm({
       ok: !paramsError && layer.message.length > 0 && capacity !== null && used <= capacity,
     };
   });
-  const keyRefused = keyRefusalMessage(submit.error);
   const canSubmit =
     image !== null &&
     checks.every((c) => c.ok) &&
-    !keyDraft.blocked &&
+    account !== "loading" &&
     !submit.isPending &&
     cooldown.secondsLeft === 0;
 
@@ -142,7 +152,8 @@ function EncodeForm({
     submit.mutate({
       imageId: image.id,
       layers: layers.map((l) => ({ method: l.method, message: l.message })),
-      ...(keyDraft.key && { key: keyDraft.key }),
+      // Unticked, or no account key to use: say so, so the API never falls back to a key on its own.
+      keyed: account === "sealed" && keyed,
     });
   }
 
@@ -225,16 +236,18 @@ function EncodeForm({
         </CardContent>
       </Card>
 
-      <KeyCard
+      <HideKeyCard
         step={3}
-        verb="hide"
-        draft={keyDraft}
-        error={keyRefused}
+        account={account}
+        enabled={keyed}
+        onEnabledChange={(on) => {
+          submit.reset();
+          setKeyed(on);
+        }}
         disabled={submit.isPending}
-        onEdit={submit.reset}
       />
 
-      {submit.isError && !keyRefused && (
+      {submit.isError && (
         <Alert variant="destructive" role="alert">
           {requestErrorMessage(submit.error)}
         </Alert>
@@ -489,8 +502,9 @@ function ReceiptCard({ operationId, receipt }: { operationId: string; receipt: s
       <CardHeader>
         <CardTitle>Receipt</CardTitle>
         <CardDescription>
-          Keep it to reveal a copy of this image that the app did not store. It is not secret, and
-          it is useless without your key.
+          Keep it to reveal a copy of this image that the app did not store. To let someone else
+          read the image, give them this receipt and your key. It is not secret, and it is useless
+          without the key.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

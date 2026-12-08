@@ -7,6 +7,13 @@ export type IssueOutcome = { status: "issued"; key: IssuedKey } | { status: "has
 export type RotateOutcome = { status: "rotated"; key: IssuedKey } | { status: "no_active" };
 export type VerifyOutcome = { ok: true; keyId: string } | { ok: false; error: KeyErrorCode };
 /**
+ * A presented key of any user. `active` is the owner's current key; `retired` was rotated away but keeps its
+ * envelope, so images placed with it still decode (ADR 12).
+ */
+export type IssuedKeyOutcome =
+  | { ok: true; keyId: string; status: "active" | "retired" }
+  | { ok: false; error: KeyErrorCode };
+/**
  * `no_account_key`: no key was named and the user has no active key with an envelope (none at all, or a
  * legacy one). Encode then runs unkeyed, as before ADR 12.
  */
@@ -33,8 +40,16 @@ export interface KeyService {
   status(userId: string): Promise<KeyStatus | null>;
   /** Every version of the user's key, newest first, without key material. */
   versions(userId: string): Promise<KeyVersion[]>;
-  /** Checks a presented key against the user's own keys (owner-scoped); used by encode and decode (#57). */
+  /** Checks a presented key against the user's own keys (owner-scoped) and records the use; used by encode (#57). */
   verifyUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
+  /**
+   * Finds a presented key whoever owns it, for decoding with a key someone gave the caller. A malformed or
+   * unknown key is `key_invalid`; a key whose versions were revoked (envelope wiped, or a legacy key no longer
+   * active) is `key_revoked`. Leaves `last_used_at` alone: call `markUsed` once the request passed its checks.
+   */
+  checkIssuedKey(rawKey: string): Promise<IssuedKeyOutcome>;
+  /** Records a use of a key that a check accepted (`last_used_at`, at most once a minute). */
+  markUsed(keyId: string): Promise<void>;
   /** Same verdict as `verifyUserKey` but leaves `last_used_at` alone: for "is this my key?" checks, not real use. */
   checkUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
   /**
@@ -128,6 +143,18 @@ export function createKeyService({
     },
 
     checkUserKey: check,
+
+    async checkIssuedKey(rawKey) {
+      const hash = hashKey(rawKey);
+      if (!hash) return { ok: false, error: "key_invalid" };
+      const row = await keys.findByHash(hash);
+      if (!row) return { ok: false, error: "key_invalid" };
+      const status = versionStatus(row);
+      if (status === "revoked") return { ok: false, error: "key_revoked" };
+      return { ok: true, keyId: row.id, status };
+    },
+
+    markUsed: (keyId) => keys.markUsed(keyId),
 
     async verifyUserKey(userId, rawKey) {
       const outcome = await check(userId, rawKey);

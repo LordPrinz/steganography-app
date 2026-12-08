@@ -85,7 +85,8 @@ key changes embedding, and how it travels to the worker.
 - The permutation is not encryption. It hides where the bits are, not what they say; a frame read
   from the right slots is still plain. Encrypting the payload is out of scope here.
 
-**Transport (#56, #57)** (superseded in part by ADR 12: without a typed key the account key is used)
+**Transport (#56, #57)** (superseded in part by ADR 12: without a typed key the account key is used; since
+#119 a decode also takes a key someone else was issued, see the ADR 12 amendment)
 
 - The user sends the key with each encode and each decode request. Both need the user's **active**
   key, because issue #59 requires that a revoked key never reveals content. The API hashes the key and
@@ -119,7 +120,7 @@ it, and rotation keeps older versions readable.)
   to the attacker.
 - No oracle for message existence: a frame error from a wrong placement looks the same as a clean
   image with no message. The distinct `key_revoked` and `key_invalid` errors are checked before any
-  decoding and concern only the caller's own keys, so they do not reveal whether an image holds a
+  decoding and depend only on the key the caller presents, so they do not reveal whether an image holds a
   message or who owns it.
 
 ## Engine mapping (#57)

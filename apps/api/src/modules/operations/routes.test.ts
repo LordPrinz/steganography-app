@@ -415,6 +415,8 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       const bobKey = ((await (await bob.postJson("/keys", {})).json()) as { key: string }).key;
       const annKey = ((await (await ann.postJson("/keys", {})).json()) as { key: string }).key;
       expect((await ann.request("DELETE", "/keys/active")).status).toBe(204);
+      // A key someone gave ann is refused once its owner revoked it, with nothing written either.
+      expect((await bob.request("DELETE", "/keys/active")).status).toBe(204);
       const writesBefore = writes.length;
 
       const decode = (key: string) =>
@@ -422,7 +424,7 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       const refusals: [string, number, string][] = [
         [annKey, 403, "key_revoked"],
         [`sk_${Buffer.alloc(32, 7).toString("base64url")}`, 400, "key_invalid"],
-        [bobKey, 400, "key_invalid"],
+        [bobKey, 403, "key_revoked"],
         ["sk_short", 400, "invalid_request"],
       ];
       for (const [key, status, code] of refusals) {

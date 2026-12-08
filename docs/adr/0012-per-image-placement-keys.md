@@ -76,7 +76,8 @@ The API looks for the placement in this order:
 
 When one is found, the API opens the named version for the caller, derives the image key and hands it to the
 worker; the worker logic is unchanged. Another user's key id or receipt is `key_invalid`, the same as a made-up
-one, and nothing is queued. A recorded placement wins over a typed key. When none is found, the decode runs as
+one, and nothing is queued, unless the caller also types the key of that version (see "Sharing with the key and
+the receipt" below). A recorded placement wins over a typed key. When none is found, the decode runs as
 before: with the typed legacy key if there is one, otherwise unkeyed. An image with nothing to find gives the
 same "nothing found" as a clean image, so there is no oracle.
 
@@ -99,6 +100,34 @@ same "nothing found" as a clean image, so there is no oracle.
 - A typed `key` (`sk_...`) is the ADR 10 path, unchanged: the raw key, no salt, active key only. Images encoded
   before this change have no placement and decode exactly as before.
 - Lab experiments take no key, as in ADR 10.
+
+## Amendment (#119, 2026-12-08): sharing with the key and the receipt
+
+The context above asks that only the key's owner can decode. Issue #119 reverses that: whoever holds a key should
+be able to read what was hidden with it. The owner shares by handing over the raw `sk_` key and the encode's
+receipt; nothing changes in the image, the receipt or the envelope.
+
+- `UserKeyRepository.findByHash(hash)` looks a key up across all users (`key_hash` is unique).
+  `KeyService.checkIssuedKey(rawKey)` uses it without writing and answers `key_invalid` (malformed or unknown),
+  `key_revoked` (a version whose envelope a revoke wiped, or a legacy key no longer active) or the key's id and
+  status (`active` or `retired`).
+- Decode with a typed key checks it this way before looking at the image. When the placement (from the image
+  row, a copy, or the receipt) names the version the typed key belongs to, the API derives the image key from the
+  typed key and the salt, without opening any envelope. Any other placement still needs the caller's own version,
+  as above. With no placement, the typed key is the legacy path, and only a key still active reveals (ADR 10).
+- The image stays owner-scoped: the caller decodes their own upload of the shared image. `last_used_at` of the
+  key is written only after the image and method checks pass, so the owner's key page can show a use by someone
+  they gave the key to, but never a refused request.
+- Rotation and revocation mean the same for everyone holding the key: a retired version still opens its images,
+  a revoke wipes the envelopes and the shared key answers `key_revoked`. #59 still holds.
+- Encode takes `keyed`: `false` hides without any key, `true` requires the account key (`409 key_required` when
+  there is none), left out keeps the default above. `keyed: false` with a typed key is refused by the contract,
+  and with `requireAccountKey` on it is `key_required`. The web form shows a "Hide with my key" checkbox instead
+  of a key field: ticked uses the account key, unticked sends `keyed: false`, and it is disabled when the user
+  has no sealed active key.
+- `key_revoked` against `key_invalid` now tells a caller whether a key they hold was ever issued. Finding a key
+  to try means guessing 256 random bits, so this reveals nothing in practice, and the answer never names an
+  owner or an image.
 
 ## Consequences
 
@@ -128,6 +157,6 @@ same "nothing found" as a clean image, so there is no oracle.
 
 ## Out of scope
 
-Payload encryption (an AES-GCM key derived from the image key with another HKDF label), sharing an image with
-another user (wrapping the image key under a passphrase with argon2id and the KEK) and adaptive embedding by
-texture. The receipt's version byte and the separate HKDF label leave room for them.
+Payload encryption (an AES-GCM key derived from the image key with another HKDF label), sharing one image without
+the user key (wrapping the image key under a passphrase with argon2id and the KEK; sharing the whole key is the
+amendment above) and adaptive embedding by texture. The receipt's version byte and the separate HKDF label leave room for them.

@@ -54,6 +54,10 @@ export function createMemoryUserKeyRepository(): UserKeyRepository {
       const key = keys.find((k) => k.user_id === userId && k.id === id);
       return key ? copy(key) : null;
     },
+    async findByHash(keyHash) {
+      const key = keys.find((k) => k.key_hash === keyHash);
+      return key ? copy(key) : null;
+    },
     async listByUser(userId) {
       return keys
         .filter((k) => k.user_id === userId)

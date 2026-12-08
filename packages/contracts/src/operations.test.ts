@@ -73,6 +73,11 @@ describe("requests", () => {
     expect(EncodeRequest.safeParse({ ...ok, layers: [] }).success).toBe(false);
     expect(EncodeRequest.safeParse({ ...ok, layers: [layer("lsb", "")] }).success).toBe(false);
     expect(EncodeRequest.safeParse({ ...ok, extra: 1 }).success).toBe(false);
+    expect(EncodeRequest.safeParse({ ...ok, keyed: false }).success).toBe(true);
+    expect(EncodeRequest.safeParse({ ...ok, keyed: true }).success).toBe(true);
+    const key = `sk_${"A".repeat(43)}`;
+    expect(EncodeRequest.safeParse({ ...ok, keyed: true, key }).success).toBe(true);
+    expect(EncodeRequest.safeParse({ ...ok, keyed: false, key }).success).toBe(false);
     // The message moved into the layers.
     expect(EncodeRequest.safeParse({ ...ok, message: "hi" }).success).toBe(false);
     expect(EncodeRequest.safeParse({ imageId, layers: [{ id: "lsb" }] }).success).toBe(false);

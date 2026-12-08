@@ -217,8 +217,8 @@ export function KeyManager() {
               You have no key
             </CardTitle>
             <CardDescription>
-              A key is optional. With one, the bits of a message are spread over positions only you
-              can reproduce, so someone who knows the method still cannot read the message.
+              A key is optional. With one, the bits of a message are spread over positions only the
+              key can reproduce, so knowing the method is not enough to read the message.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -272,12 +272,16 @@ export function KeyManager() {
               automatically.
             </li>
             <li>
-              Revoking is a hard cutoff: no image hidden with any version can be decoded in this app
-              afterwards.
+              To let someone else read an image you hid, give them your raw key and the encode's
+              receipt. They paste both on the Decode page.
             </li>
             <li>
-              The raw key is shown once and kept in this tab's memory only. You need it just for
-              images hidden before account keys existed.
+              Revoking is a hard cutoff: no image hidden with any version can be decoded in this app
+              afterwards, by you or by anyone you gave the key to.
+            </li>
+            <li>
+              The raw key is shown once and kept in this tab's memory only. Save it if you want to
+              share images, or to read images hidden before account keys existed.
             </li>
           </ul>
         </CardContent>
