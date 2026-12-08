@@ -226,23 +226,35 @@
     color: var(--muted-foreground);
   }
 
-  /* A secret under a redaction bar; hovering or focusing its group lifts the ink. */
+  /* A secret under a redaction bar; hovering or focusing its group lifts the ink. Only devices that can hover
+   * get the bar: on touch screens, in print and in forced-colours mode the words stay readable. */
   .redact {
     border-radius: 2px;
     padding-inline: 0.15em;
-    background: var(--foreground);
-    color: transparent;
+    background: color-mix(in oklch, var(--signal) 18%, transparent);
     box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
-    transition:
-      background-color 350ms ease,
-      color 350ms ease;
   }
-  .redact:hover,
-  .group:hover .redact,
-  .group:focus-within .redact {
-    background: color-mix(in oklch, var(--signal) 18%, transparent);
-    color: var(--foreground);
+  .redact-hint {
+    display: none;
+  }
+  @media screen and (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    .redact {
+      background: var(--foreground);
+      color: transparent;
+      transition:
+        background-color 350ms ease,
+        color 350ms ease;
+    }
+    .redact:hover,
+    .group:hover .redact,
+    .group:focus-within .redact {
+      background: color-mix(in oklch, var(--signal) 18%, transparent);
+      color: var(--foreground);
+    }
+    .redact-hint {
+      display: block;
+    }
   }
 
   /* Rubber stamp. */

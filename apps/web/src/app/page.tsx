@@ -60,7 +60,7 @@ function Hero() {
           <span className="redact">your secret</span> into that noise with LSB, DCT or DWT — then a
           lab measures whether it <span className="redact">survives</span> JPEG compression,
           resizing and blur.
-          <span className="eyebrow mt-2 block text-[0.625rem]">Hover to declassify</span>
+          <span className="eyebrow redact-hint mt-2 text-[0.625rem]">Hover to declassify</span>
         </p>
         <div className="flex flex-wrap gap-3">
           <Button asChild size="lg" className="h-10 px-4">

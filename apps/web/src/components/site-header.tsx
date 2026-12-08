@@ -104,7 +104,7 @@ export function SiteHeader() {
                     : "text-muted-foreground after:scale-x-0",
                 )}
               >
-                <span className="text-[0.625rem] text-signal/80">{fileNumber(href)}</span>
+                <span className="text-[0.625rem] text-signal">{fileNumber(href)}</span>
                 {label}
               </Link>
             );
