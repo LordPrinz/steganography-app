@@ -14,16 +14,27 @@ export const MAX_ACTIVE_OPERATIONS_PER_USER = 5;
  * No length cap here: the engine's byte limit is checked against the image's capacity, which answers a
  * too-long message with its sizes. The route's body cap bounds what is read.
  */
-export const EncodeRequest = z.strictObject({
-  imageId: z.uuid(),
-  /** One message per layer, each with its own method; the engine fixes the embedding order. */
-  layers: LayerList,
-  /**
-   * Legacy (ADR 10): the user's active key typed in, used as is. Without it, an account key with an envelope
-   * places the frame with a key of its own for this image (ADR 12). Never stored, only handed to the worker.
-   */
-  key: RawKey.optional(),
-});
+export const EncodeRequest = z
+  .strictObject({
+    imageId: z.uuid(),
+    /** One message per layer, each with its own method; the engine fixes the embedding order. */
+    layers: LayerList,
+    /**
+     * Legacy (ADR 10): the user's active key typed in, used as is. Without it, an account key with an envelope
+     * places the frame with a key of its own for this image (ADR 12). Never stored, only handed to the worker.
+     */
+    key: RawKey.optional(),
+    /**
+     * `false` hides the message without any key, account key included. `true` requires one: with no typed key
+     * and no account key the API answers `key_required`. Left out, the account key is used when there is one.
+     * `false` together with a typed `key` is refused.
+     */
+    keyed: z.boolean().optional(),
+  })
+  .refine((request) => !(request.keyed === false && request.key !== undefined), {
+    message: "keyed: false cannot carry a key",
+    path: ["keyed"],
+  });
 export type EncodeRequest = z.infer<typeof EncodeRequest>;
 
 export const DecodeRequest = z.strictObject({
@@ -35,8 +46,10 @@ export const DecodeRequest = z.strictObject({
    */
   method: z.union([z.literal("auto"), MethodSelection, MethodSelectionList]),
   /**
-   * Legacy (ADR 10): the user's active key, if the message was hidden with it typed in. Never stored, only
-   * handed to the worker. An image the account key placed needs no key (ADR 12).
+   * A typed key, the caller's or one someone gave them: any issued key that is not revoked. With a receipt (or a
+   * recorded placement) naming that key's version, it opens an image its owner hid with the account key; without
+   * one it is the legacy path (ADR 10), which needs the key to still be active. Never stored, only
+   * handed to the worker. The caller's own account-key images need no key (ADR 12).
    */
   key: RawKey.optional(),
   /**

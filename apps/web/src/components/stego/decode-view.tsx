@@ -13,7 +13,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Check, Clock, Copy, Loader2, RotateCcw } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
-import { KeyCard } from "@/components/keys/key-card.tsx";
+import { RevealKeyCard } from "@/components/keys/key-card.tsx";
 import { ImagePicker } from "@/components/stego/image-picker.tsx";
 import { MethodFields } from "@/components/stego/method-fields.tsx";
 import { OperationStatus } from "@/components/stego/operation-status.tsx";
@@ -215,9 +215,8 @@ function DecodeForm({
         </CardContent>
       </Card>
 
-      <KeyCard
+      <RevealKeyCard
         step={3}
-        verb="reveal"
         draft={keyDraft}
         error={keyRefused}
         disabled={submit.isPending}
@@ -229,7 +228,8 @@ function DecodeForm({
           <CardTitle>4. Receipt</CardTitle>
           <CardDescription>
             Optional. Paste the receipt from an encode to reveal a copy of the image that this app
-            did not store. Without it, your account key finds the placement on its own.
+            did not store, or an image someone else hid (with their key above). Without it, your
+            account key finds the placement of your own images on its own.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-1.5">

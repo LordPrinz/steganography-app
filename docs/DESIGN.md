@@ -357,7 +357,9 @@ image, `deriveImageKey(userKey, salt)` (HKDF-SHA-256, 16-byte salt), so two imag
 positions. The salt and the key version are stored on the stego image and in a receipt, so decode finds them
 again. Only the image key reaches the worker, through Redis with a TTL like the hidden message. A wrong key gives
 a frame error. Rotation issues a new version and keeps older ones readable; revocation wipes every version and
-nothing of the account decodes after it. A typed key still works as the legacy path. Details: ADR 10, ADR 12.
+nothing of the account decodes after it. A typed key still works as the legacy path. To let someone else read an
+image, the owner gives them the key and the receipt; decode accepts any issued key that is not revoked, and encode
+can opt out of the key with `keyed: false`. Details: ADR 10, ADR 12 (and its #119 amendment).
 
 ### Bun built-ins over libraries
 

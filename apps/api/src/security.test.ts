@@ -245,16 +245,25 @@ describe.each(dbBackends)("IDOR (%s)", (_name, backend) => {
       expect(await errorCode(res)).toBe("image_not_found");
     }
 
-    // Someone else's key is as unknown as a made-up one, and nothing gets queued.
+    // Someone else's key is not bob's to verify or hide with. It may reveal (decoding takes whichever key the
+    // message was hidden with), but only from bob's own images: ann's image stays a 404.
     const verify = await bob.postJson("/keys/verify", { key: annKey });
     expect(verify.status).toBe(400);
     expect(await errorCode(verify)).toBe("key_invalid");
+    const hide = await bob.postJson("/operations/encode", {
+      imageId: image.id,
+      layers: [{ method: lsb, message: "x" }],
+      key: annKey,
+    });
+    expect(hide.status).toBe(400);
+    expect(await errorCode(hide)).toBe("key_invalid");
     const keyed = await bob.postJson("/operations/decode", {
       imageId: image.id,
       method: "auto",
       key: annKey,
     });
-    expect(keyed.status).toBe(400);
+    expect(keyed.status).toBe(404);
+    expect(await errorCode(keyed)).toBe("image_not_found");
 
     // Lists show only the caller's own things.
     for (const path of ["/images", "/operations"]) {

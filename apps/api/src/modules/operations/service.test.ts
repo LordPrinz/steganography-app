@@ -44,6 +44,8 @@ const silent = { error: () => {} };
 const allowKeys = {
   verifyUserKey: async () => ({ ok: true as const, keyId: "k" }),
   resolveAccountKey: async () => ({ ok: false as const, error: "no_account_key" as const }),
+  checkIssuedKey: async () => ({ ok: true as const, keyId: "k", status: "active" as const }),
+  markUsed: async () => {},
 };
 
 const image = { id: IMAGE_ID, user_id: USER, width: 64, height: 64 } as ImageRow;
@@ -649,13 +651,10 @@ describe("keyed operations", () => {
     expect(ctx.created[1]?.params).toEqual({ method: "auto" });
   });
 
-  test("refuses another user's, an unknown and a revoked key before queuing anything", async () => {
+  test("refuses an unknown and a revoked key before queuing anything", async () => {
     const { keyService, raw } = await withKey();
     const ctx = setup({ keys: keyService });
     const request = (key: string) => ({ imageId: IMAGE_ID, method: "auto" as const, key });
-    await expect(ctx.service.decode(OTHER, request(raw))).rejects.toMatchObject({
-      code: "key_invalid",
-    });
     await expect(ctx.service.decode(USER, request(`sk_${"A".repeat(43)}`))).rejects.toBeInstanceOf(
       KeyRejectedError,
     );
@@ -664,6 +663,46 @@ describe("keyed operations", () => {
       code: "key_revoked",
     });
     expect(ctx.created).toEqual([]);
+  });
+
+  test("decode takes another user's active key on the legacy path; encode takes only the caller's own", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const keyService = createKeyService({ keys: repo });
+    const issued = await keyService.issue(OTHER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const ctx = setup({ keys: keyService });
+    const accepted = await ctx.service.decode(USER, {
+      imageId: IMAGE_ID,
+      method: "auto",
+      key: issued.key.key,
+    });
+    expect(await ctx.handoff.getKey(accepted.id)).toEqual(decodeKey(issued.key.key));
+    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeInstanceOf(Date);
+    await expect(
+      ctx.service.encode(USER, {
+        imageId: IMAGE_ID,
+        layers: [{ method: MethodSelection.parse({ id: "lsb" }), message: "x" }],
+        key: issued.key.key,
+      }),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+    // Rotated away: the legacy path reveals only with a key still active.
+    await keyService.rotate(OTHER);
+    await expect(
+      ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto", key: issued.key.key }),
+    ).rejects.toMatchObject({ code: "key_revoked" });
+  });
+
+  test("a refused decode does not count as a use of the key", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const keyService = createKeyService({ keys: repo });
+    const issued = await keyService.issue(OTHER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const ctx = setup({ keys: keyService });
+    // The image is not the caller's: the key passed, the request did not.
+    await expect(
+      ctx.service.decode(OTHER, { imageId: IMAGE_ID, method: "auto", key: issued.key.key }),
+    ).rejects.toBeInstanceOf(SourceNotFoundError);
+    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeNull();
   });
 
   test("checks the key before looking at the image", async () => {
@@ -887,6 +926,78 @@ describe("account key placement (ADR 12)", () => {
     expect(own.created).toEqual([]);
     expect(ctx.created).toEqual([]);
     expect(decodeReceipt(receipt)?.keyId).toBe(keyId);
+  });
+
+  test("someone given the key and the receipt reveals an account-key image; a revoke cuts them off", async () => {
+    // OTHER (the owner) hid the image with the account key; USER got the key and the receipt from them.
+    const repo = createMemoryUserKeyRepository();
+    const keyService = createKeyService({
+      keys: repo,
+      envelope: createKeyEnvelope(TEST_KEY_ENCRYPTION_KEY),
+    });
+    const issued = await keyService.issue(OTHER);
+    if (issued.status !== "issued") throw new Error("expected a key");
+    const keyId = (await repo.findActiveByUser(OTHER))?.id as string;
+    const receipt = encodeReceipt({ keyId, salt: b64(salt) });
+    const plain = { ...image, placement_salt: null, placement_key_id: null } as ImageRow;
+    const ctx = setup({ keys: keyService, source: plain });
+    const request = (extra: { key?: string; receipt?: string }) => ({
+      imageId: IMAGE_ID,
+      method: "auto" as const,
+      ...extra,
+    });
+
+    const accepted = await ctx.service.decode(USER, request({ key: issued.key.key, receipt }));
+    const userKey = decodeKey(issued.key.key) as Uint8Array;
+    expect(await ctx.handoff.getKey(accepted.id)).toEqual(deriveImageKey(userKey, salt));
+    expect(ctx.created[0]?.params).toEqual({
+      method: "auto",
+      keyed: true,
+      placement: { keyId, salt: b64(salt) },
+    });
+
+    // The receipt alone names a version that is not the caller's.
+    await expect(ctx.service.decode(USER, request({ receipt }))).rejects.toMatchObject({
+      code: "key_invalid",
+    });
+    // A key of another version does not stand in for the one the receipt names.
+    const stranger = await keyService.issue(crypto.randomUUID());
+    if (stranger.status !== "issued") throw new Error("expected a key");
+    await expect(
+      ctx.service.decode(USER, request({ key: stranger.key.key, receipt })),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+
+    // A rotation keeps the old version readable, as it does for the owner.
+    await keyService.rotate(OTHER);
+    await ctx.service.decode(USER, request({ key: issued.key.key, receipt }));
+
+    // A revoke wipes the envelopes: the key reveals nothing any more.
+    await keyService.revoke(OTHER);
+    await expect(
+      ctx.service.decode(USER, request({ key: issued.key.key, receipt })),
+    ).rejects.toMatchObject({ code: "key_revoked" });
+  });
+
+  test("keyed: false hides without a key; keyed: true without an account key is key_required", async () => {
+    const { keyService } = await withAccountKey();
+    const ctx = setup({ keys: keyService });
+    const plain = await ctx.service.encode(USER, {
+      imageId: IMAGE_ID,
+      layers: lsbLayer(),
+      keyed: false,
+    });
+    expect(ctx.created[0]?.params).toEqual({ layers: [MethodSelection.parse({ id: "lsb" })] });
+    expect(await ctx.handoff.getKey(plain.id)).toBeNull();
+
+    const legacy = setup({ keys: createKeyService({ keys: createMemoryUserKeyRepository() }) });
+    await expect(
+      legacy.service.encode(USER, { imageId: IMAGE_ID, layers: lsbLayer(), keyed: true }),
+    ).rejects.toBeInstanceOf(AccountKeyRequiredError);
+    const strict = setup({ keys: keyService, requireAccountKey: true });
+    await expect(
+      strict.service.encode(USER, { imageId: IMAGE_ID, layers: lsbLayer(), keyed: false }),
+    ).rejects.toBeInstanceOf(AccountKeyRequiredError);
+    expect([...legacy.created, ...strict.created]).toEqual([]);
   });
 
   test("after a rotation the old version's images still decode", async () => {
