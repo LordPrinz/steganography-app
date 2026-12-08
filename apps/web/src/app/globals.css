@@ -6,24 +6,28 @@
 
 :root {
   color-scheme: light;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* "Dossier": warm file paper, typewriter ink, a rubber-stamp red as the signal colour. */
+  --background: oklch(0.968 0.013 85);
+  --foreground: oklch(0.22 0.025 262);
+  --card: oklch(0.987 0.008 85);
+  --card-foreground: oklch(0.22 0.025 262);
+  --popover: oklch(0.987 0.008 85);
+  --popover-foreground: oklch(0.22 0.025 262);
+  --primary: oklch(0.27 0.045 262);
+  --primary-foreground: oklch(0.975 0.012 85);
+  --secondary: oklch(0.93 0.018 85);
+  --secondary-foreground: oklch(0.27 0.045 262);
+  --muted: oklch(0.935 0.016 85);
+  --muted-foreground: oklch(0.47 0.025 262);
+  --accent: oklch(0.93 0.018 85);
+  --accent-foreground: oklch(0.27 0.045 262);
+  --destructive: oklch(0.55 0.21 27);
+  --border: oklch(0.86 0.022 80);
+  --input: oklch(0.84 0.022 80);
+  --ring: oklch(0.55 0.17 30);
+  --signal: oklch(0.55 0.19 30);
+  --signal-foreground: oklch(0.985 0.01 85);
+  --grid-line: oklch(0.22 0.025 262 / 6%);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -33,20 +37,24 @@
   --lab-1: oklch(0.52 0.13 245);
   --lab-2: oklch(0.58 0.18 45);
   --lab-3: oklch(0.58 0.12 170);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.375rem;
+  --sidebar: oklch(0.955 0.015 85);
+  --sidebar-foreground: oklch(0.22 0.025 262);
+  --sidebar-primary: oklch(0.27 0.045 262);
+  --sidebar-primary-foreground: oklch(0.975 0.012 85);
+  --sidebar-accent: oklch(0.93 0.018 85);
+  --sidebar-accent-foreground: oklch(0.27 0.045 262);
+  --sidebar-border: oklch(0.86 0.022 80);
+  --sidebar-ring: oklch(0.55 0.17 30);
 }
 
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: var(--font-sans);
+  --font-display: var(--font-display-face), ui-serif, Georgia, serif;
+  --font-mono: var(--font-mono-face), ui-monospace, monospace;
+  --color-signal: var(--signal);
+  --color-signal-foreground: var(--signal-foreground);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -89,24 +97,28 @@
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  /* "Night ops": blacked-out room, phosphor-green read-outs as the signal colour. */
+  --background: oklch(0.155 0.014 250);
+  --foreground: oklch(0.93 0.012 160);
+  --card: oklch(0.195 0.016 250);
+  --card-foreground: oklch(0.93 0.012 160);
+  --popover: oklch(0.205 0.016 250);
+  --popover-foreground: oklch(0.93 0.012 160);
+  --primary: oklch(0.86 0.17 152);
+  --primary-foreground: oklch(0.17 0.02 250);
+  --secondary: oklch(0.255 0.018 250);
+  --secondary-foreground: oklch(0.93 0.012 160);
+  --muted: oklch(0.245 0.018 250);
+  --muted-foreground: oklch(0.7 0.02 210);
+  --accent: oklch(0.26 0.02 250);
+  --accent-foreground: oklch(0.93 0.012 160);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --border: oklch(0.86 0.17 152 / 12%);
+  --input: oklch(0.86 0.17 152 / 16%);
+  --ring: oklch(0.86 0.17 152 / 70%);
+  --signal: oklch(0.86 0.17 152);
+  --signal-foreground: oklch(0.17 0.02 250);
+  --grid-line: oklch(0.86 0.17 152 / 5%);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -115,14 +127,14 @@
   --lab-1: oklch(0.75 0.11 235);
   --lab-2: oklch(0.78 0.15 70);
   --lab-3: oklch(0.72 0.14 165);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar: oklch(0.18 0.016 250);
+  --sidebar-foreground: oklch(0.93 0.012 160);
+  --sidebar-primary: oklch(0.86 0.17 152);
+  --sidebar-primary-foreground: oklch(0.17 0.02 250);
+  --sidebar-accent: oklch(0.255 0.018 250);
+  --sidebar-accent-foreground: oklch(0.93 0.012 160);
+  --sidebar-border: oklch(0.86 0.17 152 / 12%);
+  --sidebar-ring: oklch(0.86 0.17 152 / 70%);
 }
 
 @layer base {
@@ -134,5 +146,230 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------------------
+ * Motif: "hidden in plain sight". The page is a case file laid on a pixel grid; cards wear viewfinder crop
+ * marks, secrets sit under redaction bars until you look closer, and the signal colour (stamp red by day,
+ * phosphor green by night) marks whatever carries the hidden bit. Everything is CSS: the CSP allows no inline
+ * style attributes.
+ * ---------------------------------------------------------------------------------------------------------- */
+
+@layer base {
+  body {
+    position: relative;
+    isolation: isolate;
+  }
+  /* The pixel grid every image is made of, fading out towards the bottom of the viewport. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 30%, transparent 100%);
+  }
+  ::selection {
+    background: var(--signal);
+    color: var(--signal-foreground);
+  }
+
+  /* Viewfinder crop marks on every card: the frame of an image under inspection. */
+  [data-slot="card"] {
+    position: relative;
+  }
+  [data-slot="card"]::after {
+    --mark: color-mix(in oklch, var(--signal) 55%, transparent);
+    --len: 10px;
+    --w: 1.5px;
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--mark), var(--mark)) top left / var(--len) var(--w),
+      linear-gradient(var(--mark), var(--mark)) top left / var(--w) var(--len),
+      linear-gradient(var(--mark), var(--mark)) top right / var(--len) var(--w),
+      linear-gradient(var(--mark), var(--mark)) top right / var(--w) var(--len),
+      linear-gradient(var(--mark), var(--mark)) bottom left / var(--len) var(--w),
+      linear-gradient(var(--mark), var(--mark)) bottom left / var(--w) var(--len),
+      linear-gradient(var(--mark), var(--mark)) bottom right / var(--len) var(--w),
+      linear-gradient(var(--mark), var(--mark)) bottom right / var(--w) var(--len);
+    background-repeat: no-repeat;
+    opacity: 0.7;
+    transition: opacity 200ms ease;
+  }
+  [data-slot="card"]:hover::after,
+  a:focus-visible [data-slot="card"]::after {
+    --mark: var(--signal);
+    opacity: 1;
+  }
+  /* Small cards (inside forms, lists) keep quiet. */
+  [data-slot="card"][data-size="sm"]::after {
+    opacity: 0.35;
+  }
+}
+
+@layer components {
+  /* Index-card label: FILE 01 · ENCODE */
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+
+  /* A secret under a redaction bar; hovering or focusing its group lifts the ink. Only devices that can hover
+   * get the bar: on touch screens, in print and in forced-colours mode the words stay readable. */
+  .redact {
+    border-radius: 2px;
+    padding-inline: 0.15em;
+    background: color-mix(in oklch, var(--signal) 18%, transparent);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .redact-hint {
+    display: none;
+  }
+  @media screen and (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    .redact {
+      background: var(--foreground);
+      color: transparent;
+      transition:
+        background-color 350ms ease,
+        color 350ms ease;
+    }
+    .redact:hover,
+    .group:hover .redact,
+    .group:focus-within .redact {
+      background: color-mix(in oklch, var(--signal) 18%, transparent);
+      color: var(--foreground);
+    }
+    .redact-hint {
+      display: block;
+    }
+  }
+
+  /* Rubber stamp. */
+  .stamp {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    border: 2px solid currentColor;
+    border-radius: 4px;
+    padding: 0.15em 0.55em;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--signal);
+    transform: rotate(-4deg);
+    mix-blend-mode: multiply;
+    opacity: 0.9;
+  }
+  .dark .stamp {
+    mix-blend-mode: normal;
+    text-shadow: 0 0 12px color-mix(in oklch, var(--signal) 60%, transparent);
+  }
+
+  /* Bit plane 0: a grid of cells, a few of which carry the payload and flicker as it is written. */
+  .bitgrid {
+    display: grid;
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .bitgrid > span {
+    aspect-ratio: 1;
+    border-radius: 1px;
+    background: color-mix(in oklch, var(--foreground) 9%, transparent);
+  }
+  .bitgrid > span[data-bit="1"] {
+    background: color-mix(in oklch, var(--foreground) 22%, transparent);
+  }
+  .bitgrid > span[data-payload] {
+    animation: bit-flicker 3.2s steps(1, end) infinite;
+  }
+  .bitgrid > span[data-payload]:nth-child(3n) {
+    animation-delay: -0.8s;
+  }
+  .bitgrid > span[data-payload]:nth-child(5n) {
+    animation-delay: -1.6s;
+  }
+  .bitgrid > span[data-payload]:nth-child(7n) {
+    animation-delay: -2.4s;
+  }
+  .bitgrid > span[data-payload]:nth-child(11n) {
+    animation-duration: 4.4s;
+  }
+
+  /* The least significant bit of a byte read-out. */
+  .lsb-bit {
+    color: var(--signal);
+    animation: lsb-blink 1.6s steps(1, end) infinite;
+  }
+
+  /* Phosphor scanlines for the night palette. */
+  .scanlines {
+    position: relative;
+  }
+  .dark .scanlines::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: repeating-linear-gradient(to bottom, transparent 0 2px, oklch(0 0 0 / 18%) 2px 3px);
+  }
+
+  .caret::after {
+    content: "_";
+    margin-left: 0.05em;
+    color: var(--signal);
+    animation: lsb-blink 1s steps(1, end) infinite;
+  }
+}
+
+@keyframes bit-flicker {
+  0%,
+  100% {
+    background: var(--signal);
+    box-shadow: 0 0 8px color-mix(in oklch, var(--signal) 50%, transparent);
+  }
+  50% {
+    background: color-mix(in oklch, var(--foreground) 9%, transparent);
+    box-shadow: none;
+  }
+}
+
+@keyframes lsb-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bitgrid > span[data-payload] {
+    animation: none;
+    background: var(--signal);
+  }
+  .lsb-bit,
+  .caret::after {
+    animation: none;
+  }
+  .redact,
+  [data-slot="card"]::after {
+    transition: none;
   }
 }
