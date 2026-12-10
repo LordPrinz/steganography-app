@@ -52,15 +52,30 @@ export function decodeSalt(salt: string): Uint8Array | null {
 const hexOf = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
-export function encodeReceipt({ keyId, salt }: Placement): Receipt {
-  const bytes = new Uint8Array(RECEIPT_BYTES);
-  bytes[0] = RECEIPT_VERSION;
+/** `version || keyId || salt`, the first 33 bytes of a receipt and of a recipe. */
+function placementBytes(version: number, { keyId, salt }: Placement, extra = 0): Uint8Array {
+  const bytes = new Uint8Array(RECEIPT_BYTES + extra);
+  bytes[0] = version;
   const hex = keyId.replaceAll("-", "");
   for (let i = 0; i < 16; i++) bytes[1 + i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   const saltBytes = decodeSalt(salt);
   if (!saltBytes) throw new RangeError("Not a placement salt");
   bytes.set(saltBytes, 17);
-  return RECEIPT_PREFIX + toBase64Url(bytes);
+  return bytes;
+}
+
+function placementOf(bytes: Uint8Array): Placement | null {
+  const hex = hexOf(bytes.subarray(1, 17));
+  const keyId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  const placement = Placement.safeParse({
+    keyId,
+    salt: toBase64Url(bytes.subarray(17, RECEIPT_BYTES)),
+  });
+  return placement.success ? placement.data : null;
+}
+
+export function encodeReceipt(placement: Placement): Receipt {
+  return RECEIPT_PREFIX + toBase64Url(placementBytes(RECEIPT_VERSION, placement));
 }
 
 /** The placement a receipt names, or null for anything else: malformed, or a version this build does not know. */
@@ -68,8 +83,48 @@ export function decodeReceipt(receipt: string): Placement | null {
   if (!Receipt.safeParse(receipt).success) return null;
   const bytes = fromBase64Url(receipt.slice(RECEIPT_PREFIX.length));
   if (bytes?.length !== RECEIPT_BYTES || bytes[0] !== RECEIPT_VERSION) return null;
-  const hex = hexOf(bytes.subarray(1, 17));
-  const keyId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  const placement = Placement.safeParse({ keyId, salt: toBase64Url(bytes.subarray(17)) });
-  return placement.success ? placement.data : null;
+  return placementOf(bytes);
 }
+
+/** Bytes of an image key (ADR 12): HKDF-SHA-256 of the account key and the placement salt. */
+export const IMAGE_KEY_BYTES = 32;
+const RECIPE_VERSION = 1;
+const RECIPE_PREFIX = "rp_";
+/** version byte, key version id (uuid), salt, image key. */
+const RECIPE_BYTES = RECEIPT_BYTES + IMAGE_KEY_BYTES;
+
+/**
+ * A recipe (ADR 13): `rp_` and the base64url of version 1, the key version id, the salt and the image key,
+ * 65 bytes. It is a secret, but only for one image: the image key cannot be turned back into the account key,
+ * and another salt gives an unrelated key. The owner hands it over instead of the account key.
+ */
+// 65 bytes are 87 base64url characters; the last carries 4 bits, so it is one of 16.
+export const Recipe = z.string().regex(/^rp_[A-Za-z0-9_-]{86}[AEIMQUYcgkosw048]$/);
+export type Recipe = z.infer<typeof Recipe>;
+
+export interface SharedPlacement {
+  placement: Placement;
+  imageKey: Uint8Array;
+}
+
+export function encodeRecipe({ placement, imageKey }: SharedPlacement): Recipe {
+  if (imageKey.length !== IMAGE_KEY_BYTES) throw new RangeError("Not an image key");
+  const bytes = placementBytes(RECIPE_VERSION, placement, IMAGE_KEY_BYTES);
+  bytes.set(imageKey, RECEIPT_BYTES);
+  return RECIPE_PREFIX + toBase64Url(bytes);
+}
+
+/** The placement and image key a recipe carries, or null when it is malformed or of an unknown version. */
+export function decodeRecipe(recipe: string): SharedPlacement | null {
+  if (!Recipe.safeParse(recipe).success) return null;
+  const text = recipe.slice(RECIPE_PREFIX.length);
+  const bytes = fromBase64Url(text);
+  if (bytes?.length !== RECIPE_BYTES || bytes[0] !== RECIPE_VERSION) return null;
+  if (toBase64Url(bytes) !== text) return null;
+  const placement = placementOf(bytes);
+  return placement && { placement, imageKey: bytes.slice(RECEIPT_BYTES) };
+}
+
+/** `GET /images/:id/recipe`: the recipe of the user's image hidden with the account key (ADR 13). */
+export const ImageRecipe = z.object({ recipe: Recipe });
+export type ImageRecipe = z.infer<typeof ImageRecipe>;

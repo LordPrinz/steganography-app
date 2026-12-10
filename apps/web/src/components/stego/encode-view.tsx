@@ -3,6 +3,7 @@
 import {
   type EncodeRequest,
   ImageDetail,
+  ImageRecipe,
   MAX_LAYERS,
   type MethodSelection,
   type Operation,
@@ -14,6 +15,7 @@ import {
   Check,
   Copy,
   Download,
+  KeyRound,
   Layers,
   Loader2,
   Plus,
@@ -47,12 +49,12 @@ import { useApiQuery } from "@/hooks/use-api-query.ts";
 import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
 import { isFinished, useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
-import { ApiRequestError, apiPost } from "@/lib/api.ts";
+import { ApiRequestError, apiGet, apiPost } from "@/lib/api.ts";
 import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
 import { fetchKeyVersions, KEY_VERSIONS_QUERY_KEY } from "@/lib/key-api.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { capacityRefusal, requestErrorMessage } from "@/lib/operation-errors.ts";
-import { receiptFileContent, receiptFilename } from "@/lib/receipt.ts";
+import { ownRecipeErrorMessage, recipeFileContent, recipeFilename } from "@/lib/recipe.ts";
 
 interface LayerDraft {
   key: number;
@@ -380,7 +382,13 @@ function EncodeOutcome({ operation }: { operation: Operation }) {
 
   return (
     <>
-      {result?.receipt && <ReceiptCard operationId={operation.id} receipt={result.receipt} />}
+      {result?.receipt && operation.resultImage && (
+        <RecipeCard
+          key={operation.id}
+          operationId={operation.id}
+          imageId={operation.resultImage.id}
+        />
+      )}
       {result && (
         <Card>
           <CardHeader>
@@ -483,16 +491,34 @@ function Metric({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ReceiptCard({ operationId, receipt }: { operationId: string; receipt: string }) {
+/**
+ * The recipe of an image hidden with the account key (ADR 13). It is a secret for this one image, so it is
+ * fetched only when asked for and kept in this component's state, never in the query cache.
+ */
+function RecipeCard({ operationId, imageId }: { operationId: string; imageId: string }) {
+  const [recipe, setRecipe] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  async function reveal() {
+    setLoading(true);
+    setError(null);
+    try {
+      setRecipe((await apiGet(`/api/v1/images/${imageId}/recipe`, ImageRecipe)).recipe);
+    } catch (failure) {
+      setError(ownRecipeErrorMessage(failure));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function download() {
-    const url = URL.createObjectURL(
-      new Blob([receiptFileContent(receipt)], { type: "text/plain" }),
-    );
+    if (!recipe) return;
+    const url = URL.createObjectURL(new Blob([recipeFileContent(recipe)], { type: "text/plain" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = receiptFilename(operationId);
+    link.download = recipeFilename(operationId);
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -500,36 +526,51 @@ function ReceiptCard({ operationId, receipt }: { operationId: string; receipt: s
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Receipt</CardTitle>
+        <CardTitle>Recipe</CardTitle>
         <CardDescription>
-          Keep it to reveal a copy of this image that the app did not store. To let someone else
-          read the image, give them this receipt and your key. It is not secret, and it is useless
-          without the key.
+          To let someone read this image, give them the image and its recipe. The recipe opens this
+          image and no other, and your key stays with you. Revoking your key cuts it off.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <code className="rounded-lg border bg-muted/40 p-3 font-mono text-sm break-all">
-          {receipt}
-        </code>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={async () => {
-              await navigator.clipboard.writeText(receipt).catch(() => undefined);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-          >
-            {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy"}
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={download}>
-            <Download />
-            Download
-          </Button>
-        </div>
+        {recipe ? (
+          <>
+            <code className="rounded-lg border bg-muted/40 p-3 font-mono text-sm break-all">
+              {recipe}
+            </code>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(recipe).catch(() => undefined);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }}
+              >
+                {copied ? <Check /> : <Copy />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={download}>
+                <Download />
+                Download
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div>
+            <Button type="button" variant="outline" size="sm" onClick={reveal} disabled={loading}>
+              {loading ? <Loader2 className="animate-spin" /> : <KeyRound />}
+              Show recipe
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
       </CardContent>
     </Card>
   );

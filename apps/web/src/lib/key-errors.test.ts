@@ -6,6 +6,9 @@ import {
   keyRefusalCode,
   keyRefusalMessage,
   keyRequestErrorMessage,
+  RECIPE_INVALID_MESSAGE,
+  RECIPE_REVOKED_MESSAGE,
+  recipeRefusalMessage,
 } from "./key-errors.ts";
 
 const error = (status: number, code: string, retryAfter?: number) =>
@@ -34,6 +37,14 @@ describe("keyRefusalMessage", () => {
 
   test("the revoked text says the key was revoked", () => {
     expect(KEY_REVOKED_MESSAGE).toContain("revoked");
+  });
+});
+
+describe("recipeRefusalMessage", () => {
+  test("speaks of the recipe, not of a key the user never typed", () => {
+    expect(recipeRefusalMessage(error(400, "key_invalid"))).toBe(RECIPE_INVALID_MESSAGE);
+    expect(recipeRefusalMessage(error(403, "key_revoked"))).toBe(RECIPE_REVOKED_MESSAGE);
+    expect(recipeRefusalMessage(error(404, "not_found"))).toBeNull();
   });
 });
 

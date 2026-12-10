@@ -13,7 +13,6 @@ import { useMutation } from "@tanstack/react-query";
 import { Check, Clock, Copy, Loader2, RotateCcw } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
-import { RevealKeyCard } from "@/components/keys/key-card.tsx";
 import { ImagePicker } from "@/components/stego/image-picker.tsx";
 import { MethodFields } from "@/components/stego/method-fields.tsx";
 import { OperationStatus } from "@/components/stego/operation-status.tsx";
@@ -32,14 +31,13 @@ import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { formatCountdown, useCooldown } from "@/hooks/use-cooldown.ts";
-import { useKeyDraft } from "@/hooks/use-key-draft.ts";
 import { useOperation } from "@/hooks/use-operation.ts";
 import { usePickedImage } from "@/hooks/use-picked-image.ts";
 import { ApiRequestError, apiPost } from "@/lib/api.ts";
-import { keyRefusalMessage } from "@/lib/key-errors.ts";
+import { recipeRefusalMessage } from "@/lib/key-errors.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { requestErrorMessage } from "@/lib/operation-errors.ts";
-import { MALFORMED_RECEIPT_MESSAGE, parseReceiptInput } from "@/lib/receipt.ts";
+import { MALFORMED_RECIPE_MESSAGE, parseRecipeInput } from "@/lib/recipe.ts";
 import { cn } from "@/lib/utils.ts";
 
 export function DecodeView() {
@@ -83,10 +81,9 @@ function DecodeForm({
   const modeName = useId();
   const [selections, setSelections] = useState<Partial<Record<StegoMethod, MethodSelection>>>({});
   const cooldown = useCooldown();
-  const keyDraft = useKeyDraft();
-  const [receiptText, setReceiptText] = useState("");
-  const receiptInput = parseReceiptInput(receiptText);
-  const receiptId = useId();
+  const [recipeText, setRecipeText] = useState("");
+  const recipeInput = parseRecipeInput(recipeText);
+  const recipeId = useId();
 
   const submit = useMutation({
     mutationFn: (body: DecodeRequest) =>
@@ -105,12 +102,12 @@ function DecodeForm({
   });
   const methodsValid =
     mode === "auto" || (chosen.length > 0 && chosen.every((s) => selectionError(s) === null));
-  const keyRefused = keyRefusalMessage(submit.error);
+  const recipeRefused = recipeRefusalMessage(submit.error);
+  const recipeError = recipeInput.status === "malformed" ? MALFORMED_RECIPE_MESSAGE : recipeRefused;
   const canSubmit =
     image !== null &&
     methodsValid &&
-    !keyDraft.blocked &&
-    receiptInput.status !== "malformed" &&
+    recipeInput.status !== "malformed" &&
     !submit.isPending &&
     cooldown.secondsLeft === 0;
 
@@ -131,8 +128,8 @@ function DecodeForm({
       imageId: image.id,
       method:
         mode === "auto" ? "auto" : chosen.length === 1 ? (chosen[0] as MethodSelection) : chosen,
-      ...(keyDraft.key && { key: keyDraft.key }),
-      ...(receiptInput.status === "valid" && { receipt: receiptInput.receipt }),
+      ...(recipeInput.status === "recipe" && { recipe: recipeInput.recipe }),
+      ...(recipeInput.status === "receipt" && { receipt: recipeInput.receipt }),
     });
   }
 
@@ -215,56 +212,45 @@ function DecodeForm({
         </CardContent>
       </Card>
 
-      <RevealKeyCard
-        step={3}
-        draft={keyDraft}
-        error={keyRefused}
-        disabled={submit.isPending}
-        onEdit={submit.reset}
-      />
-
       <Card>
         <CardHeader>
-          <CardTitle>4. Receipt</CardTitle>
+          <CardTitle>3. Recipe</CardTitle>
           <CardDescription>
-            Optional. Paste the receipt from an encode to reveal a copy of the image that this app
-            did not store, or an image someone else hid (with their key above). Without it, your
-            account key finds the placement of your own images on its own.
+            Optional. To read an image someone else hid, paste the recipe they gave you. It opens
+            that one image. Your own images need nothing here: your account key finds them.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-1.5">
-          <Label htmlFor={receiptId}>
-            Receipt <span className="font-normal text-muted-foreground">(optional)</span>
+          <Label htmlFor={recipeId}>
+            Recipe <span className="font-normal text-muted-foreground">(optional)</span>
           </Label>
           <Input
-            id={receiptId}
-            name="receipt"
-            value={receiptText}
+            id={recipeId}
+            name="recipe"
+            value={recipeText}
             onChange={(event) => {
               submit.reset();
-              setReceiptText(event.target.value);
+              setRecipeText(event.target.value);
             }}
-            placeholder="rc_…"
+            placeholder="rp_…"
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             readOnly={submit.isPending}
-            aria-invalid={receiptInput.status === "malformed"}
-            aria-describedby={
-              receiptInput.status === "malformed" ? `${receiptId}-error` : undefined
-            }
+            aria-invalid={recipeError !== null}
+            aria-describedby={recipeError ? `${recipeId}-error` : undefined}
             className="font-mono text-sm tracking-tight"
           />
-          {receiptInput.status === "malformed" && (
-            <p id={`${receiptId}-error`} className="text-sm text-destructive">
-              {MALFORMED_RECEIPT_MESSAGE}
+          {recipeError && (
+            <p id={`${recipeId}-error`} className="text-sm text-destructive">
+              {recipeError}
             </p>
           )}
         </CardContent>
       </Card>
 
-      {submit.isError && !keyRefused && (
+      {submit.isError && !recipeRefused && (
         <Alert variant="destructive" role="alert">
           {requestErrorMessage(submit.error)}
         </Alert>

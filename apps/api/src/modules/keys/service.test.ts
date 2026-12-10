@@ -28,7 +28,7 @@ describe("key service", () => {
     });
   });
 
-  test("checkIssuedKey finds any user's key without writing; retired is usable, revoked is not", async () => {
+  test("openVersion opens any user's version without writing; retired opens, revoked does not", async () => {
     const repo = createMemoryUserKeyRepository();
     const keys = createKeyService({
       keys: repo,
@@ -36,31 +36,34 @@ describe("key service", () => {
     });
     const first = await keys.issue(OTHER);
     if (first.status !== "issued") throw new Error("expected a key");
-    const ok = await keys.checkIssuedKey(first.key.key);
-    if (!ok.ok) throw new Error("expected the key to be found");
-    expect(ok.status).toBe("active");
-    // A check is not a use.
+    const keyId = (await repo.findActiveByUser(OTHER))?.id as string;
+    const opened = await keys.openVersion(keyId);
+    if (!opened.ok) throw new Error("expected the version to open");
+    expect(opened.userId).toBe(OTHER);
+    expect(opened.key).toEqual(decodeKey(first.key.key) as Uint8Array);
+    // Opening is not a use.
     expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeNull();
-    await keys.markUsed(ok.keyId);
+    await keys.markUsed(keyId);
     expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeInstanceOf(Date);
 
-    expect(await keys.checkIssuedKey("nonsense")).toEqual({ ok: false, error: "key_invalid" });
-    expect(await keys.checkIssuedKey(generateKey().raw)).toEqual({
+    expect(await keys.openVersion(crypto.randomUUID())).toEqual({
       ok: false,
       error: "key_invalid",
     });
     await keys.rotate(OTHER);
-    expect(await keys.checkIssuedKey(first.key.key)).toMatchObject({ ok: true, status: "retired" });
+    expect((await keys.openVersion(keyId)).ok).toBe(true);
     await keys.revoke(OTHER);
-    expect(await keys.checkIssuedKey(first.key.key)).toEqual({ ok: false, error: "key_revoked" });
+    expect(await keys.openVersion(keyId)).toEqual({ ok: false, error: "key_revoked" });
   });
 
-  test("checkIssuedKey: a legacy key without an envelope is revoked once rotated", async () => {
-    const keys = createKeyService({ keys: createMemoryUserKeyRepository() });
-    const first = await keys.issue(OTHER);
-    if (first.status !== "issued") throw new Error("expected a key");
+  test("openVersion: a legacy version without an envelope opens nothing", async () => {
+    const repo = createMemoryUserKeyRepository();
+    const keys = createKeyService({ keys: repo });
+    await keys.issue(OTHER);
+    const keyId = (await repo.findActiveByUser(OTHER))?.id as string;
+    expect(await keys.openVersion(keyId)).toEqual({ ok: false, error: "key_invalid" });
     await keys.rotate(OTHER);
-    expect(await keys.checkIssuedKey(first.key.key)).toEqual({ ok: false, error: "key_revoked" });
+    expect(await keys.openVersion(keyId)).toEqual({ ok: false, error: "key_revoked" });
   });
 
   test("malformed and unknown keys are key_invalid", async () => {

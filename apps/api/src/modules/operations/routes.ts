@@ -1,6 +1,7 @@
 import {
   DecodeRequest,
   EncodeRequest,
+  type ImageRecipe,
   ListOperationsQuery,
   type Operation,
   type OperationAccepted,
@@ -19,6 +20,8 @@ import type { OperationService } from "./service.ts";
 export const OPERATION_RATE_LIMITS = {
   // Per user: each operation decodes an image in the worker, and encodes re-encode and store one.
   create: { name: "operation-user", limit: 120, windowMs: 60 * 60_000 },
+  // Per user: each recipe opens a key envelope.
+  recipe: { name: "recipe-user", limit: 60, windowMs: 60 * 60_000 },
 } satisfies Record<string, RateLimitOptions>;
 
 export interface OperationRoutesDeps {
@@ -31,6 +34,7 @@ const operationNotFound = () => new HttpError(404, "not_found", "Operation not f
 
 export function operationRoutes({ operations, kv, requireUser }: OperationRoutesDeps) {
   const createLimiter = createRateLimiter(kv, OPERATION_RATE_LIMITS.create);
+  const recipeLimiter = createRateLimiter(kv, OPERATION_RATE_LIMITS.recipe);
 
   function accepted(operation: OperationAccepted): Response {
     return json(operation, {
@@ -74,6 +78,18 @@ export function operationRoutes({ operations, kv, requireUser }: OperationRoutes
         await enforce(() => createLimiter.hit(user.id));
         const body = await parseBody(req, DecodeRequest);
         return accepted(await refuse(operations.decode(user.id, body)));
+      },
+    },
+
+    "/images/:id/recipe": {
+      GET: async (req: BunRequest<"/images/:id/recipe">) => {
+        const user = await requireUser(req);
+        await enforce(() => recipeLimiter.hit(user.id));
+        const id = z.uuid().safeParse(req.params.id);
+        if (!id.success) throw new HttpError(404, "image_not_found", "Image not found");
+        const recipe = await refuse(operations.recipe(user.id, id.data));
+        // A secret for one image: never cached, by the browser or anything in between.
+        return json<ImageRecipe>({ recipe }, { headers: { "Cache-Control": "no-store" } });
       },
     },
 

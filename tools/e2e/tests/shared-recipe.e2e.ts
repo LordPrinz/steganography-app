@@ -12,7 +12,7 @@ async function signUp(page: Page) {
   await expect(page).toHaveURL("/");
 }
 
-test("an image hidden with one user's account key is revealed by another user given the key and the receipt", async ({
+test("an image hidden with one user's account key is revealed by another user given only its recipe", async ({
   browser,
 }, testInfo) => {
   const secret = `shared secret ${randomUUID()}`;
@@ -22,7 +22,7 @@ test("an image hidden with one user's account key is revealed by another user gi
   const bob = await (await browser.newContext()).newPage();
   const ann = await (await browser.newContext()).newPage();
   let bobKey = "";
-  let receipt = "";
+  let recipe = "";
 
   await test.step("bob creates a key", async () => {
     await signUp(bob);
@@ -42,36 +42,40 @@ test("an image hidden with one user's account key is revealed by another user gi
     await expect(bob.getByRole("checkbox", { name: /Hide with my key/ })).toBeChecked();
     await bob.getByRole("button", { name: "Hide message" }).click();
     await expect(bob.getByText("SHA-256 matches the stored image")).toBeVisible();
-    receipt = (await bob.locator("code", { hasText: /^rc_/ }).textContent())?.trim() ?? "";
-    expect(receipt).toMatch(/^rc_/);
+    await bob.getByRole("button", { name: "Show recipe" }).click();
+    recipe = (await bob.locator("code", { hasText: /^rp_/ }).textContent())?.trim() ?? "";
+    expect(recipe).toMatch(/^rp_/);
+    // The recipe is made from the key but does not carry it.
+    expect(recipe).not.toContain(bobKey.slice(3));
     const download = bob.waitForEvent("download");
     await bob.getByRole("link", { name: "Download PNG" }).click();
     await (await download).saveAs(stegoPath);
   });
 
-  const decode = async (key: string, withReceipt: string) => {
+  const decode = async (withRecipe: string) => {
     await ann.goto("/decode");
     await ann.locator('input[type="file"]').setInputFiles(stegoPath);
     await expect(ann.getByAltText("Selected")).toBeVisible();
-    await ann.getByLabel(/^Stego key/).fill(key);
-    await ann.getByLabel(/^Receipt/).fill(withReceipt);
+    // The decode form has no key field any more: the recipe is all a reader types.
+    await expect(ann.getByLabel(/^Stego key/)).toHaveCount(0);
+    await ann.getByLabel(/^Recipe/).fill(withRecipe);
     await ann.getByRole("button", { name: "Reveal message" }).click();
   };
 
-  await test.step("ann, with no key of her own, reveals it with bob's key and receipt", async () => {
+  await test.step("ann, with no key of her own, reveals it with the recipe alone", async () => {
     await signUp(ann);
-    await decode(bobKey, receipt);
+    await decode(recipe);
     await expect(ann.getByText("Message found")).toBeVisible();
     await expect(ann.locator("pre")).toHaveText(secret);
   });
 
-  await test.step("without the key, ann finds nothing", async () => {
-    await decode("", "");
+  await test.step("without the recipe, ann finds nothing", async () => {
+    await decode("");
     await expect(ann.getByText("No message found")).toBeVisible();
     await expect(ann.locator("pre")).toHaveCount(0);
   });
 
-  await test.step("once bob revokes, his key reveals nothing", async () => {
+  await test.step("once bob revokes, the recipe reveals nothing", async () => {
     await bob.goto("/key");
     await bob
       .getByRole("button", { name: /Revoke/ })
@@ -82,7 +86,7 @@ test("an image hidden with one user's account key is revealed by another user gi
       .last()
       .click();
     await expect(bob.getByText("You have no key")).toBeVisible();
-    await decode(bobKey, receipt);
-    await expect(ann.getByText(/revoked by its owner/)).toBeVisible();
+    await decode(recipe);
+    await expect(ann.getByText(/revoked the key this recipe came from/)).toBeVisible();
   });
 });

@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-06
 - **Supersedes in part:** [ADR 10](0010-user-stego-keys.md) (transport of the key, and what rotation and revocation do)
+- **Amendment superseded by:** [ADR 13](0013-recipes-for-sharing-one-image.md) (sharing goes through a recipe, not the key)
 
 ## Context
 
@@ -102,6 +103,9 @@ same "nothing found" as a clean image, so there is no oracle.
 - Lab experiments take no key, as in ADR 10.
 
 ## Amendment (#119, 2026-12-08): sharing with the key and the receipt
+
+> Superseded by [ADR 13](0013-recipes-for-sharing-one-image.md): the owner shares a recipe for one image, and a
+> typed key on decode is again the caller's own. The text below records what #119 did.
 
 The context above asks that only the key's owner can decode. Issue #119 reverses that: whoever holds a key should
 be able to read what was hidden with it. The owner shares by handing over the raw `sk_` key and the encode's

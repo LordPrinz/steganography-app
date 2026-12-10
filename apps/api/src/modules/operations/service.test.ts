@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   AUTO_SELECTIONS,
   decodeReceipt,
+  decodeRecipe,
   decodeSalt,
   EncodeParams,
   encodeReceipt,
+  encodeRecipe,
   type ImageDetail,
   MethodSelection,
 } from "@stego/contracts";
@@ -30,6 +32,7 @@ import {
   ExperimentImageTooSmallError,
   KeyRejectedError,
   MessageTooLargeError,
+  NoRecipeError,
   OperationActiveError,
   type OperationServiceDeps,
   SourceNotFoundError,
@@ -44,7 +47,7 @@ const silent = { error: () => {} };
 const allowKeys = {
   verifyUserKey: async () => ({ ok: true as const, keyId: "k" }),
   resolveAccountKey: async () => ({ ok: false as const, error: "no_account_key" as const }),
-  checkIssuedKey: async () => ({ ok: true as const, keyId: "k", status: "active" as const }),
+  openVersion: async () => ({ ok: false as const, error: "key_invalid" as const }),
   markUsed: async () => {},
 };
 
@@ -665,19 +668,15 @@ describe("keyed operations", () => {
     expect(ctx.created).toEqual([]);
   });
 
-  test("decode takes another user's active key on the legacy path; encode takes only the caller's own", async () => {
+  test("a typed key is the caller's own, on decode as on encode (ADR 10)", async () => {
     const repo = createMemoryUserKeyRepository();
     const keyService = createKeyService({ keys: repo });
     const issued = await keyService.issue(OTHER);
     if (issued.status !== "issued") throw new Error("expected a key");
     const ctx = setup({ keys: keyService });
-    const accepted = await ctx.service.decode(USER, {
-      imageId: IMAGE_ID,
-      method: "auto",
-      key: issued.key.key,
-    });
-    expect(await ctx.handoff.getKey(accepted.id)).toEqual(decodeKey(issued.key.key));
-    expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeInstanceOf(Date);
+    await expect(
+      ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto", key: issued.key.key }),
+    ).rejects.toMatchObject({ code: "key_invalid" });
     await expect(
       ctx.service.encode(USER, {
         imageId: IMAGE_ID,
@@ -685,23 +684,7 @@ describe("keyed operations", () => {
         key: issued.key.key,
       }),
     ).rejects.toMatchObject({ code: "key_invalid" });
-    // Rotated away: the legacy path reveals only with a key still active.
-    await keyService.rotate(OTHER);
-    await expect(
-      ctx.service.decode(USER, { imageId: IMAGE_ID, method: "auto", key: issued.key.key }),
-    ).rejects.toMatchObject({ code: "key_revoked" });
-  });
-
-  test("a refused decode does not count as a use of the key", async () => {
-    const repo = createMemoryUserKeyRepository();
-    const keyService = createKeyService({ keys: repo });
-    const issued = await keyService.issue(OTHER);
-    if (issued.status !== "issued") throw new Error("expected a key");
-    const ctx = setup({ keys: keyService });
-    // The image is not the caller's: the key passed, the request did not.
-    await expect(
-      ctx.service.decode(OTHER, { imageId: IMAGE_ID, method: "auto", key: issued.key.key }),
-    ).rejects.toBeInstanceOf(SourceNotFoundError);
+    expect(ctx.created).toEqual([]);
     expect((await repo.findActiveByUser(OTHER))?.last_used_at).toBeNull();
   });
 
@@ -928,8 +911,8 @@ describe("account key placement (ADR 12)", () => {
     expect(decodeReceipt(receipt)?.keyId).toBe(keyId);
   });
 
-  test("someone given the key and the receipt reveals an account-key image; a revoke cuts them off", async () => {
-    // OTHER (the owner) hid the image with the account key; USER got the key and the receipt from them.
+  /** OTHER hid an image with the account key; USER got its recipe from them (ADR 13). */
+  async function sharedByOther() {
     const repo = createMemoryUserKeyRepository();
     const keyService = createKeyService({
       keys: repo,
@@ -938,44 +921,125 @@ describe("account key placement (ADR 12)", () => {
     const issued = await keyService.issue(OTHER);
     if (issued.status !== "issued") throw new Error("expected a key");
     const keyId = (await repo.findActiveByUser(OTHER))?.id as string;
-    const receipt = encodeReceipt({ keyId, salt: b64(salt) });
+    const userKey = decodeKey(issued.key.key) as Uint8Array;
+    const placement = { keyId, salt: b64(salt) };
+    const recipe = encodeRecipe({ placement, imageKey: deriveImageKey(userKey, salt) });
     const plain = { ...image, placement_salt: null, placement_key_id: null } as ImageRow;
     const ctx = setup({ keys: keyService, source: plain });
-    const request = (extra: { key?: string; receipt?: string }) => ({
+    const request = (extra: { recipe?: string; receipt?: string; key?: string }) => ({
       imageId: IMAGE_ID,
       method: "auto" as const,
       ...extra,
     });
+    return { repo, keyService, keyId, userKey, placement, recipe, ctx, request, issued };
+  }
 
-    const accepted = await ctx.service.decode(USER, request({ key: issued.key.key, receipt }));
-    const userKey = decodeKey(issued.key.key) as Uint8Array;
+  test("a recipe alone reveals the image it was made for, whoever hid it", async () => {
+    const { repo, keyId, userKey, placement, recipe, ctx, request } = await sharedByOther();
+    const accepted = await ctx.service.decode(USER, request({ recipe }));
     expect(await ctx.handoff.getKey(accepted.id)).toEqual(deriveImageKey(userKey, salt));
-    expect(ctx.created[0]?.params).toEqual({
-      method: "auto",
-      keyed: true,
-      placement: { keyId, salt: b64(salt) },
-    });
+    expect(ctx.created[0]?.params).toEqual({ method: "auto", keyed: true, placement });
+    // The owner's key page shows the use; nothing secret reaches Postgres.
+    expect((await repo.findById(keyId))?.last_used_at).toBeInstanceOf(Date);
+    const stored = JSON.stringify(ctx.created);
+    expect(stored).not.toContain(recipe.slice(3));
+    expect(stored).not.toContain(b64(deriveImageKey(userKey, salt)));
+  });
 
-    // The receipt alone names a version that is not the caller's.
-    await expect(ctx.service.decode(USER, request({ receipt }))).rejects.toMatchObject({
+  test("a forged recipe is key_invalid and does not count as a use", async () => {
+    const { repo, keyId, userKey, placement, recipe, ctx, request } = await sharedByOther();
+    // The right version and salt with a made-up image key.
+    const forged = encodeRecipe({ placement, imageKey: new Uint8Array(32).fill(1) });
+    // A real image key moved to another salt.
+    const moved = encodeRecipe({
+      placement: { keyId, salt: b64(new Uint8Array(16).fill(9)) },
+      imageKey: deriveImageKey(userKey, salt),
+    });
+    const unknown = encodeRecipe({
+      placement: { keyId: crypto.randomUUID(), salt: placement.salt },
+      imageKey: deriveImageKey(userKey, salt),
+    });
+    const raw = Buffer.from(recipe.slice(3), "base64url");
+    raw[0] = 9;
+    for (const bad of [forged, moved, unknown, `rp_${raw.toString("base64url")}`]) {
+      await expect(ctx.service.decode(USER, request({ recipe: bad }))).rejects.toMatchObject({
+        code: "key_invalid",
+      });
+    }
+    // The receipt names a version that is not the caller's, and the owner's key is not theirs to type.
+    await expect(
+      ctx.service.decode(USER, request({ receipt: encodeReceipt(placement) })),
+    ).rejects.toMatchObject({ code: "key_invalid" });
+    expect(ctx.created).toEqual([]);
+    expect((await repo.findById(keyId))?.last_used_at).toBeNull();
+  });
+
+  test("a recipe decode refused at the queue does not count as a use", async () => {
+    const { repo, keyService, keyId, recipe } = await sharedByOther();
+    const plain = { ...image, placement_salt: null, placement_key_id: null } as ImageRow;
+    const full = setup({ keys: keyService, source: plain, create: async () => null });
+    await expect(
+      full.service.decode(USER, { imageId: IMAGE_ID, method: "auto", recipe }),
+    ).rejects.toBeInstanceOf(TooManyActiveOperationsError);
+    expect((await repo.findById(keyId))?.last_used_at).toBeNull();
+  });
+
+  test("a recipe outlives a rotation and dies with a revoke", async () => {
+    const { keyService, recipe, ctx, request } = await sharedByOther();
+    await keyService.rotate(OTHER);
+    await ctx.service.decode(USER, request({ recipe }));
+    await keyService.revoke(OTHER);
+    await expect(ctx.service.decode(USER, request({ recipe }))).rejects.toMatchObject({
+      code: "key_revoked",
+    });
+    expect(ctx.created).toHaveLength(1);
+  });
+
+  test("the caller's own placement wins over a recipe", async () => {
+    const { keyService, keyId, userKey } = await withAccountKey();
+    const placed = { ...image, placement_salt: salt, placement_key_id: keyId } as ImageRow;
+    const ctx = setup({ keys: keyService, source: placed });
+    const { recipe } = await sharedByOther();
+    const accepted = await ctx.service.decode(USER, {
+      imageId: IMAGE_ID,
+      method: "auto",
+      recipe,
+    });
+    expect(await ctx.handoff.getKey(accepted.id)).toEqual(deriveImageKey(userKey, salt));
+  });
+
+  test("recipe: the owner gets one for an account-key image, derived and never stored", async () => {
+    const { keyService, keyId, userKey } = await withAccountKey();
+    const placed = { ...image, placement_salt: salt, placement_key_id: keyId } as ImageRow;
+    const ctx = setup({ keys: keyService, source: placed });
+    const recipe = await ctx.service.recipe(USER, IMAGE_ID);
+    expect(decodeRecipe(recipe)).toEqual({
+      placement: { keyId, salt: b64(salt) },
+      imageKey: deriveImageKey(userKey, salt),
+    });
+    // Asking for a recipe writes nothing.
+    expect(ctx.created).toEqual([]);
+
+    const plain = setup({
+      keys: keyService,
+      source: { ...image, placement_salt: null, placement_key_id: null } as ImageRow,
+    });
+    await expect(plain.service.recipe(USER, IMAGE_ID)).rejects.toBeInstanceOf(NoRecipeError);
+    await expect(ctx.service.recipe(OTHER, IMAGE_ID)).rejects.toBeInstanceOf(SourceNotFoundError);
+
+    await keyService.revoke(USER);
+    await expect(ctx.service.recipe(USER, IMAGE_ID)).rejects.toMatchObject({
+      code: "key_revoked",
+    });
+  });
+
+  test("recipe: an image row naming someone else's version gives nothing", async () => {
+    const { keyService, keyId } = await sharedByOther();
+    const placed = { ...image, placement_salt: salt, placement_key_id: keyId } as ImageRow;
+    const ctx = setup({ keys: keyService, source: placed });
+    await expect(ctx.service.recipe(USER, IMAGE_ID)).rejects.toMatchObject({
       code: "key_invalid",
     });
-    // A key of another version does not stand in for the one the receipt names.
-    const stranger = await keyService.issue(crypto.randomUUID());
-    if (stranger.status !== "issued") throw new Error("expected a key");
-    await expect(
-      ctx.service.decode(USER, request({ key: stranger.key.key, receipt })),
-    ).rejects.toMatchObject({ code: "key_invalid" });
-
-    // A rotation keeps the old version readable, as it does for the owner.
-    await keyService.rotate(OTHER);
-    await ctx.service.decode(USER, request({ key: issued.key.key, receipt }));
-
-    // A revoke wipes the envelopes: the key reveals nothing any more.
-    await keyService.revoke(OTHER);
-    await expect(
-      ctx.service.decode(USER, request({ key: issued.key.key, receipt })),
-    ).rejects.toMatchObject({ code: "key_revoked" });
   });
 
   test("keyed: false hides without a key; keyed: true without an account key is key_required", async () => {

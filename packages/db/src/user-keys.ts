@@ -37,10 +37,10 @@ export interface UserKeyRepository {
   /** Owner-scoped lookup by id (a key version): another user's key is never found. */
   findOwnedById(userId: string, id: string): Promise<UserKeyRow | null>;
   /**
-   * Lookup by hash across all users, any status. `key_hash` is unique, so there is at most one row. For decoding
-   * with a key someone else issued, which the caller proves by presenting it.
+   * Lookup by id (a key version) across all users, any status. For decoding with a recipe someone was given
+   * (ADR 13), which the caller proves by presenting the image key derived from this version.
    */
-  findByHash(keyHash: string): Promise<UserKeyRow | null>;
+  findById(id: string): Promise<UserKeyRow | null>;
   /** Every key version of the user, newest first. */
   listByUser(userId: string): Promise<UserKeyRow[]>;
   /**
@@ -108,8 +108,8 @@ export function createUserKeyRepository(sql: SQL): UserKeyRepository {
       return key ? toRow(key) : null;
     },
 
-    async findByHash(keyHash) {
-      const [key] = await sql<UserKeyRow[]>`SELECT * FROM user_keys WHERE key_hash = ${keyHash}`;
+    async findById(id) {
+      const [key] = await sql<UserKeyRow[]>`SELECT * FROM user_keys WHERE id = ${id}`;
       return key ? toRow(key) : null;
     },
 

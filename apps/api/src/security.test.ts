@@ -6,6 +6,7 @@ import {
   AuthResponse,
   EncodeParams,
   encodeReceipt,
+  encodeRecipe,
   OperationAccepted,
 } from "@stego/contracts";
 import {
@@ -226,6 +227,8 @@ describe.each(dbBackends)("IDOR (%s)", (_name, backend) => {
       // An experiment is an operation too, so the operation routes must not leak it either.
       ["GET", `/operations/${experiment.id}`],
       ["DELETE", `/operations/${experiment.id}`],
+      // A recipe opens the image it was made for, so only its owner may ask for one.
+      ["GET", `/images/${image.id}/recipe`],
     ];
     for (const [method, path] of notFound) {
       const res = await bob.request(method, path);
@@ -245,8 +248,7 @@ describe.each(dbBackends)("IDOR (%s)", (_name, backend) => {
       expect(await errorCode(res)).toBe("image_not_found");
     }
 
-    // Someone else's key is not bob's to verify or hide with. It may reveal (decoding takes whichever key the
-    // message was hidden with), but only from bob's own images: ann's image stays a 404.
+    // Someone else's key is not bob's to verify, hide or reveal with: sharing goes through a recipe (ADR 13).
     const verify = await bob.postJson("/keys/verify", { key: annKey });
     expect(verify.status).toBe(400);
     expect(await errorCode(verify)).toBe("key_invalid");
@@ -262,8 +264,8 @@ describe.each(dbBackends)("IDOR (%s)", (_name, backend) => {
       method: "auto",
       key: annKey,
     });
-    expect(keyed.status).toBe(404);
-    expect(await errorCode(keyed)).toBe("image_not_found");
+    expect(keyed.status).toBe(400);
+    expect(await errorCode(keyed)).toBe("key_invalid");
 
     // Lists show only the caller's own things.
     for (const path of ["/images", "/operations"]) {
@@ -1528,6 +1530,18 @@ describe.each(dbBackends)("account keys and placements (%s)", (_name, backend) =
       const bobOps = await (await bob.request("GET", "/operations")).text();
       expect(bobOps).not.toContain(placement.salt);
 
+      // A recipe is all bob needs (ADR 13): it opens his own upload of the image with the same image key.
+      const recipe = encodeRecipe({ placement, imageKey });
+      const shared = await bob.postJson("/operations/decode", {
+        imageId: bobImage.id,
+        method: "auto",
+        recipe,
+      });
+      expect(shared.status).toBe(202);
+      expect(await handoff.getKey(OperationAccepted.parse(await shared.json()).id)).toEqual(
+        imageKey,
+      );
+
       // Neither key shows up anywhere the app writes or answers.
       const answers = [
         JSON.stringify(view),
@@ -1539,7 +1553,7 @@ describe.each(dbBackends)("account keys and placements (%s)", (_name, backend) =
       const redisKeys = [...recorder.keys].join("\n");
       const redisValues = recorder.writes.map(({ value }) => value).join("\n");
       for (const secret of [userKey, imageKey]) {
-        for (const form of forms(secret)) {
+        for (const form of [...forms(secret), recipe.slice(3)]) {
           for (const [where, text] of [
             ["postgres", stored],
             ["answers", answers.join("\n")],

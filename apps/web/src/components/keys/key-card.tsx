@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useId } from "react";
-import { KeyField } from "@/components/keys/key-field.tsx";
 import {
   Card,
   CardContent,
@@ -11,7 +10,6 @@ import {
   CardTitle,
 } from "@/components/ui/card.tsx";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
-import type { useKeyDraft } from "@/hooks/use-key-draft.ts";
 
 const keyPageLink = (text: string) => (
   <Link href="/key" className="font-medium text-foreground underline underline-offset-4">
@@ -46,8 +44,8 @@ export function HideKeyCard({
       <CardHeader>
         <CardTitle>{step}. Stego key</CardTitle>
         <CardDescription>
-          A message hidden with your key can be revealed by you, and by anyone you give the key and
-          the encode's receipt to.
+          A message hidden with your key can be revealed by you, and by anyone you give the image's
+          recipe to. Never hand out the key itself.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
@@ -86,49 +84,6 @@ export function HideKeyCard({
             {keyPageLink("Rotate it")} to hide with a key.
           </p>
         )}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** The optional key step of the decode form: the user's own key or one someone gave them. */
-export function RevealKeyCard({
-  step,
-  draft,
-  error,
-  disabled,
-  onEdit,
-}: {
-  step: number;
-  draft: ReturnType<typeof useKeyDraft>;
-  /** The API's refusal of the key sent last time, shown under the field. */
-  error: string | null;
-  disabled: boolean;
-  /** Called when the user edits the key, so an old refusal can be cleared. */
-  onEdit: () => void;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{step}. Stego key</CardTitle>
-        <CardDescription>
-          Optional. Your own images need nothing here: your account key is used automatically. To
-          read an image someone else hid, paste the key they gave you, and the receipt below.{" "}
-          {keyPageLink("Manage your key")}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <KeyField
-          value={draft.value}
-          onChange={(value) => {
-            onEdit();
-            draft.setValue(value);
-          }}
-          onBlur={draft.markTouched}
-          error={error ?? draft.formatError}
-          readOnly={disabled}
-          hint="Also takes a key issued before account keys, for an image hidden with it typed in."
-        />
       </CardContent>
     </Card>
   );
