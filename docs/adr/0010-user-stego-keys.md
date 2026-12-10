@@ -86,7 +86,7 @@ key changes embedding, and how it travels to the worker.
   from the right slots is still plain. Encrypting the payload is out of scope here.
 
 **Transport (#56, #57)** (superseded in part by ADR 12: without a typed key the account key is used; since
-#119 a decode also takes a key someone else was issued, see the ADR 12 amendment)
+#119 a decode also took a key someone else was issued; ADR 13 replaced that with a recipe for one image)
 
 - The user sends the key with each encode and each decode request. Both need the user's **active**
   key, because issue #59 requires that a revoked key never reveals content. The API hashes the key and

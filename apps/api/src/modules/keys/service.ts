@@ -6,12 +6,9 @@ import { decodeKey, generateKey, hashKey } from "./generate.ts";
 export type IssueOutcome = { status: "issued"; key: IssuedKey } | { status: "has_active" };
 export type RotateOutcome = { status: "rotated"; key: IssuedKey } | { status: "no_active" };
 export type VerifyOutcome = { ok: true; keyId: string } | { ok: false; error: KeyErrorCode };
-/**
- * A presented key of any user. `active` is the owner's current key; `retired` was rotated away but keeps its
- * envelope, so images placed with it still decode (ADR 12).
- */
-export type IssuedKeyOutcome =
-  | { ok: true; keyId: string; status: "active" | "retired" }
+/** A key version of any user opened from its envelope, for checking a recipe (ADR 13). */
+export type OpenVersionOutcome =
+  | { ok: true; keyId: string; userId: string; key: Uint8Array }
   | { ok: false; error: KeyErrorCode };
 /**
  * `no_account_key`: no key was named and the user has no active key with an envelope (none at all, or a
@@ -43,11 +40,12 @@ export interface KeyService {
   /** Checks a presented key against the user's own keys (owner-scoped) and records the use; used by encode (#57). */
   verifyUserKey(userId: string, rawKey: string): Promise<VerifyOutcome>;
   /**
-   * Finds a presented key whoever owns it, for decoding with a key someone gave the caller. A malformed or
-   * unknown key is `key_invalid`; a key whose versions were revoked (envelope wiped, or a legacy key no longer
-   * active) is `key_revoked`. Leaves `last_used_at` alone: call `markUsed` once the request passed its checks.
+   * The raw key of version `keyId` whoever owns it, opened from its envelope, for checking a recipe someone was
+   * given (ADR 13). An unknown id, or a legacy version with no envelope, is `key_invalid`; a version whose
+   * envelope a revoke wiped is `key_revoked`. Leaves `last_used_at` alone: call `markUsed` once the request
+   * passed its checks. The caller must not hand the key on: it opens every image of that version.
    */
-  checkIssuedKey(rawKey: string): Promise<IssuedKeyOutcome>;
+  openVersion(keyId: string): Promise<OpenVersionOutcome>;
   /** Records a use of a key that a check accepted (`last_used_at`, at most once a minute). */
   markUsed(keyId: string): Promise<void>;
   /** Same verdict as `verifyUserKey` but leaves `last_used_at` alone: for "is this my key?" checks, not real use. */
@@ -94,6 +92,27 @@ export function createKeyService({
     if (key.revoked_at) return { ok: false, error: "key_revoked" };
     return { ok: true, keyId: key.id };
   }
+
+  /**
+   * The raw key sealed in `row`, or null when it has no envelope: a legacy row, or one a revoke wiped, also
+   * while it was being opened. Throws when an envelope does not open (the key encryption key changed).
+   */
+  async function open(row: UserKeyRow): Promise<Uint8Array | null> {
+    if (!row.wrapped_key || !envelope) return null;
+    const key = await envelope.unwrap(row.user_id, row.id, row.wrapped_key);
+    if (!key) throw new Error("A stored key envelope did not open; check KEY_ENCRYPTION_KEY");
+    // A revoke that committed while the envelope was being opened wins: read the row once more.
+    const current = await keys.findOwnedById(row.user_id, row.id);
+    if (!current?.wrapped_key) {
+      key.fill(0);
+      return null;
+    }
+    return key;
+  }
+
+  /** Why `open` found no key: an envelope that was there and is gone was wiped by a revoke. */
+  const refusal = (row: UserKeyRow): KeyErrorCode =>
+    row.revoked_at || (row.wrapped_key && envelope) ? "key_revoked" : "key_invalid";
 
   return {
     async issue(userId) {
@@ -144,14 +163,12 @@ export function createKeyService({
 
     checkUserKey: check,
 
-    async checkIssuedKey(rawKey) {
-      const hash = hashKey(rawKey);
-      if (!hash) return { ok: false, error: "key_invalid" };
-      const row = await keys.findByHash(hash);
+    async openVersion(keyId) {
+      const row = await keys.findById(keyId);
       if (!row) return { ok: false, error: "key_invalid" };
-      const status = versionStatus(row);
-      if (status === "revoked") return { ok: false, error: "key_revoked" };
-      return { ok: true, keyId: row.id, status };
+      const opened = await open(row);
+      if (!opened) return { ok: false, error: refusal(row) };
+      return { ok: true, keyId: row.id, userId: row.user_id, key: opened };
     },
 
     markUsed: (keyId) => keys.markUsed(keyId),
@@ -168,17 +185,10 @@ export function createKeyService({
           ? await keys.findActiveByUser(userId)
           : await keys.findOwnedById(userId, keyId);
       if (!row) return { ok: false, error: keyId === undefined ? "no_account_key" : "key_invalid" };
-      if (!row.wrapped_key || !envelope) {
+      const key = await open(row);
+      if (!key) {
         if (keyId === undefined) return { ok: false, error: "no_account_key" };
-        return { ok: false, error: row.revoked_at ? "key_revoked" : "key_invalid" };
-      }
-      const key = await envelope.unwrap(userId, row.id, row.wrapped_key);
-      if (!key) throw new Error("A stored key envelope did not open; check KEY_ENCRYPTION_KEY");
-      // A revoke that committed while the envelope was being opened wins: read the row once more.
-      const current = await keys.findOwnedById(userId, row.id);
-      if (!current?.wrapped_key) {
-        key.fill(0);
-        return { ok: false, error: keyId === undefined ? "no_account_key" : "key_revoked" };
+        return { ok: false, error: refusal(row) };
       }
       await keys.markUsed(row.id);
       return { ok: true, keyId: row.id, key };

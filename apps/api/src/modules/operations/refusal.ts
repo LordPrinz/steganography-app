@@ -6,6 +6,7 @@ import {
   InvalidMethodError,
   KeyRejectedError,
   MessageTooLargeError,
+  NoRecipeError,
   OperationActiveError,
   SourceNotFoundError,
   TooManyActiveOperationsError,
@@ -30,6 +31,9 @@ export async function refuse<T>(call: Promise<T>): Promise<T> {
 function refusal(error: unknown): unknown {
   if (error instanceof SourceNotFoundError) {
     return new HttpError(404, "image_not_found", "Image not found");
+  }
+  if (error instanceof NoRecipeError) {
+    return new HttpError(404, "no_recipe", "This image was not hidden with your account key");
   }
   if (error instanceof KeyRejectedError) {
     return error.code === "key_revoked"

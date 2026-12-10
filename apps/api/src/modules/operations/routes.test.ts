@@ -415,7 +415,7 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       const bobKey = ((await (await bob.postJson("/keys", {})).json()) as { key: string }).key;
       const annKey = ((await (await ann.postJson("/keys", {})).json()) as { key: string }).key;
       expect((await ann.request("DELETE", "/keys/active")).status).toBe(204);
-      // A key someone gave ann is refused once its owner revoked it, with nothing written either.
+      // A key someone gave ann is not hers to type: decode takes only the caller's own key (ADR 13).
       expect((await bob.request("DELETE", "/keys/active")).status).toBe(204);
       const writesBefore = writes.length;
 
@@ -424,7 +424,7 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       const refusals: [string, number, string][] = [
         [annKey, 403, "key_revoked"],
         [`sk_${Buffer.alloc(32, 7).toString("base64url")}`, 400, "key_invalid"],
-        [bobKey, 403, "key_revoked"],
+        [bobKey, 400, "key_invalid"],
         ["sk_short", 400, "invalid_request"],
       ];
       for (const [key, status, code] of refusals) {
@@ -519,6 +519,28 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
       }
       const res = await ann.postJson("/operations/decode", { imageId: image.id, method: "auto" });
       expect(res.status).toBe(429);
+    });
+  });
+
+  describe("GET /images/:id/recipe", () => {
+    // The success path needs a stego image the worker placed; the service tests and the e2e cover it.
+    test("an image not hidden with the account key has no recipe; another user's is not found", async () => {
+      const { client, ann, image, deps } = await start();
+      await ann.postJson("/keys", {});
+      const res = await ann.request("GET", `/images/${image.id}/recipe`);
+      expect(res.status).toBe(404);
+      expect(await errorCode(res)).toBe("no_recipe");
+
+      const bob = await client("bob@example.com");
+      const theirs = await bob.request("GET", `/images/${image.id}/recipe`);
+      expect(theirs.status).toBe(404);
+      expect(await errorCode(theirs)).toBe("image_not_found");
+      expect((await ann.request("GET", "/images/nope/recipe")).status).toBe(404);
+
+      const server = createServer(deps);
+      servers.push(server);
+      const anonymous = new Client(server.url, "anon@example.com");
+      expect((await anonymous.request("GET", `/images/${image.id}/recipe`)).status).toBe(401);
     });
   });
 

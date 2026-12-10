@@ -127,6 +127,16 @@ describe("requests", () => {
     expect(DecodeRequest.safeParse({ imageId, method: { id: "dwt-qim" } }).success).toBe(true);
     expect(DecodeRequest.safeParse({ imageId, method: "lsb" }).success).toBe(false);
   });
+
+  test("decode takes a receipt or a recipe, not both", () => {
+    const receipt = `rc_${"A".repeat(44)}`;
+    const recipe = `rp_${"A".repeat(87)}`;
+    const base = { imageId, method: "auto" };
+    expect(DecodeRequest.safeParse({ ...base, receipt }).success).toBe(true);
+    expect(DecodeRequest.safeParse({ ...base, recipe }).success).toBe(true);
+    expect(DecodeRequest.safeParse({ ...base, receipt, recipe }).success).toBe(false);
+    expect(DecodeRequest.safeParse({ ...base, recipe: receipt }).success).toBe(false);
+  });
 });
 
 describe("results", () => {

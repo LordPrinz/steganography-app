@@ -1,9 +1,11 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   AUTO_SELECTIONS,
   DEFAULT_SCENARIOS,
   type DecodeParams,
   type DecodeRequest,
   decodeReceipt,
+  decodeRecipe,
   decodeSalt,
   type EncodeParams,
   type EncodeRequest,
@@ -12,6 +14,7 @@ import {
   type Experiment,
   type ExperimentParams,
   type ExperimentRequest,
+  encodeRecipe,
   encodeSalt,
   type ImageDetail,
   type KeyErrorCode,
@@ -29,6 +32,7 @@ import {
   OperationType,
   PLACEMENT_SALT_BYTES,
   type Placement,
+  type Recipe,
   StegoMethod,
 } from "@stego/contracts";
 import type {
@@ -82,6 +86,11 @@ export class KeyRejectedError extends Error {
   constructor(readonly code: KeyErrorCode) {
     super("The key was not accepted");
   }
+}
+
+/** The image was not hidden with an account key, so there is no recipe to give (ADR 13). */
+export class NoRecipeError extends Error {
+  override readonly name = "NoRecipeError";
 }
 
 /** Encode found no account key while the service requires one (ADR 12, off by default). */
@@ -141,6 +150,12 @@ export interface OperationService {
   /** Throws `KeyRejectedError`, `SourceNotFoundError`, `InvalidMethodError` or `TooManyActiveOperationsError`. */
   decode(userId: string, request: DecodeRequest): Promise<OperationAccepted>;
   /**
+   * The recipe of the user's image hidden with the account key (ADR 13): it opens that image and no other.
+   * Derived on each call and never stored. Throws `SourceNotFoundError`, `NoRecipeError` or `KeyRejectedError`
+   * (`key_revoked` after a revoke).
+   */
+  recipe(userId: string, imageId: string): Promise<Recipe>;
+  /**
    * Queues a robustness experiment. Throws `SourceNotFoundError`, `ExperimentImageTooLargeError`,
    * `TooManyVariantsError`, `InvalidMethodError`, `MessageTooLargeError` (the message must fit every
    * method it runs) or `TooManyActiveOperationsError`.
@@ -171,10 +186,10 @@ export interface OperationServiceDeps {
     "putMessages" | "putKey" | "deleteMessage" | "getRevealed" | "deleteRevealed"
   >;
   /**
-   * Checks a typed key (ADR 10: the caller's own to hide, anyone's issued key to reveal) and opens the
-   * account key (ADR 12).
+   * Checks a typed key (ADR 10, the caller's own), opens the account key (ADR 12) and the version a recipe
+   * names (ADR 13).
    */
-  keys: Pick<KeyService, "verifyUserKey" | "resolveAccountKey" | "checkIssuedKey" | "markUsed">;
+  keys: Pick<KeyService, "verifyUserKey" | "resolveAccountKey" | "openVersion" | "markUsed">;
   /**
    * Refuse an encode without a key when the user has no account key, instead of hiding unkeyed
    * (`AccountKeyRequiredError`). Off by default (ADR 12).
@@ -305,12 +320,36 @@ export function createOperationService({
     return salt;
   }
 
-  /** A typed key of any user, for a decode; throws `KeyRejectedError` for an unknown or revoked one. */
-  async function issuedKey(rawKey: string) {
-    const checked = await keys.checkIssuedKey(rawKey);
-    if (!checked.ok) throw new KeyRejectedError(checked.error);
-    // checkIssuedKey found its hash, so it decodes.
-    return { ...checked, bytes: decodeKey(rawKey) as Uint8Array };
+  /** The image key of version `placement.keyId` (any user's) for `placement`, from its envelope. */
+  async function openImageKey(placement: Placement) {
+    const salt = placementSalt(placement);
+    const opened = await keys.openVersion(placement.keyId);
+    if (!opened.ok) throw new KeyRejectedError(opened.error);
+    try {
+      return { userId: opened.userId, key: deriveImageKey(opened.key, salt) };
+    } finally {
+      opened.key.fill(0);
+    }
+  }
+
+  /**
+   * The placement and image key of a recipe someone gave the caller (ADR 13). The image key must be the one
+   * the named version derives for the salt, so a made-up recipe is `key_invalid`; a version a revoke wiped
+   * is `key_revoked`.
+   */
+  async function recipeKey(recipe: string) {
+    const shared = decodeRecipe(recipe);
+    if (!shared) throw new KeyRejectedError("key_invalid");
+    const expected = (await openImageKey(shared.placement)).key;
+    try {
+      if (!timingSafeEqual(expected, shared.imageKey)) {
+        shared.imageKey.fill(0);
+        throw new KeyRejectedError("key_invalid");
+      }
+    } finally {
+      expected.fill(0);
+    }
+    return shared;
   }
 
   /**
@@ -485,35 +524,29 @@ export function createOperationService({
       );
     },
 
-    async decode(userId, { imageId, method, key, receipt }) {
-      // A typed key may be someone else's: revealing takes whichever key the message was hidden with.
-      const typed = key === undefined ? null : await issuedKey(key);
+    async decode(userId, { imageId, method, key, receipt, recipe }) {
+      const typedKey = await checkedKey(userId, key);
       const image = await ownedImage(userId, imageId, { allowVariant: true });
       const selections = method === "auto" ? [] : Array.isArray(method) ? method : [method];
       for (const selection of selections) buildMethod(selection);
-      // A recorded placement (or a receipt) wins over the legacy path: the image was hidden with an account key
-      // (ADR 12). A typed key of the version it names opens it without the caller owning that version, which is
-      // how someone given the key and the receipt reads the image. Any other placement needs the caller's own.
-      const placement = await findPlacement(userId, image, receipt);
+      // The caller's own placement (the image row, a copy, a receipt) wins: the image was hidden with their
+      // account key (ADR 12). Otherwise a recipe opens the one image it was made for, whoever hid it (ADR 13).
+      // A typed key is the legacy path (ADR 10), used only when neither says where the frame is.
+      let placement = await findPlacement(userId, image, receipt);
       let keyBytes: Uint8Array | null = null;
-      let usedKeyId: string | null = null;
-      if (placement && typed?.keyId === placement.keyId) {
-        try {
-          keyBytes = deriveImageKey(typed.bytes, placementSalt(placement));
-        } finally {
-          typed.bytes.fill(0);
-        }
-        usedKeyId = typed.keyId;
-      } else if (placement) {
+      if (placement) {
+        typedKey?.fill(0);
         keyBytes = await imageKey(userId, placement);
-      } else if (typed) {
-        // The legacy path places with the raw key, and ADR 10 lets only a key still active reveal.
-        if (typed.status !== "active") throw new KeyRejectedError("key_revoked");
-        keyBytes = typed.bytes;
-        usedKeyId = typed.keyId;
+      } else if (recipe !== undefined) {
+        typedKey?.fill(0);
+        const shared = await recipeKey(recipe);
+        placement = shared.placement;
+        keyBytes = shared.imageKey;
+        // Recorded only now: the key may be someone else's, and a refused request must not show on their key page.
+        await keys.markUsed(placement.keyId);
+      } else {
+        keyBytes = typedKey;
       }
-      // Recorded only now: the key may be someone else's, and a refused request must not show on their key page.
-      if (usedKeyId) await keys.markUsed(usedKeyId);
       const params: DecodeParams = {
         method,
         ...(keyBytes && { keyed: true as const }),
@@ -531,6 +564,23 @@ export function createOperationService({
         undefined,
         keyBytes,
       );
+    },
+
+    async recipe(userId, imageId) {
+      const image = await ownedImage(userId, imageId);
+      if (!image.placement_salt || !image.placement_key_id) throw new NoRecipeError();
+      const placement = { keyId: image.placement_key_id, salt: encodeSalt(image.placement_salt) };
+      const opened = await openImageKey(placement);
+      // The image row names a version of its owner; anything else is treated like an unknown version.
+      if (opened.userId !== userId) {
+        opened.key.fill(0);
+        throw new KeyRejectedError("key_invalid");
+      }
+      try {
+        return encodeRecipe({ placement, imageKey: opened.key });
+      } finally {
+        opened.key.fill(0);
+      }
     },
 
     async experiment(userId, request) {

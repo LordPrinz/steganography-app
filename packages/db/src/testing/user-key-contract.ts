@@ -38,17 +38,18 @@ export function userKeyRepositoryContract(
       }
     });
 
-    test("lookup by hash alone finds the key whoever owns it, revoked included", async () => {
+    test("lookup by id alone finds the version whoever owns it, revoked included", async () => {
       const { keys, newUser } = await setup();
       const [a, b] = [await newUser(), await newUser()];
-      await keys.issue(a as string, hashOf(1));
-      await keys.issue(b as string, hashOf(2));
+      const first = await keys.issue(a as string, hashOf(1));
+      const second = await keys.issue(b as string, hashOf(2));
+      if (first.status !== "issued" || second.status !== "issued") throw new Error("not issued");
       await keys.revokeActive(b as string);
-      expect((await keys.findByHash(hashOf(1)))?.user_id).toBe(a as string);
-      const revoked = await keys.findByHash(hashOf(2));
+      expect((await keys.findById(first.key.id))?.user_id).toBe(a as string);
+      const revoked = await keys.findById(second.key.id);
       expect(revoked?.user_id).toBe(b as string);
       expect(revoked?.revoked_at).toBeInstanceOf(Date);
-      expect(await keys.findByHash(hashOf(3))).toBeNull();
+      expect(await keys.findById(crypto.randomUUID())).toBeNull();
     });
 
     test("a hash that one user holds can never be issued to another, even once revoked", async () => {

@@ -4,7 +4,7 @@ import { ImageDetail, MAX_PAGE_SIZE } from "./images.ts";
 import { JobStatus } from "./jobs.ts";
 import { RawKey } from "./keys.ts";
 import { StegoMethod } from "./methods.ts";
-import { Placement, Receipt } from "./receipt.ts";
+import { Placement, Receipt, Recipe } from "./receipt.ts";
 import { LayerList, MAX_LAYERS, MethodSelection, MethodSelectionList } from "./selections.ts";
 
 /** Operations a user may have queued or running at once. */
@@ -37,27 +37,35 @@ export const EncodeRequest = z
   });
 export type EncodeRequest = z.infer<typeof EncodeRequest>;
 
-export const DecodeRequest = z.strictObject({
-  imageId: z.uuid(),
-  /**
-   * `"auto"` tries every method with its defaults and no code. A method, or a list of up to 3 with
-   * different ids, tries exactly those (a layer with other parameters or a code needs its own
-   * selection). Every layer found is revealed.
-   */
-  method: z.union([z.literal("auto"), MethodSelection, MethodSelectionList]),
-  /**
-   * A typed key, the caller's or one someone gave them: any issued key that is not revoked. With a receipt (or a
-   * recorded placement) naming that key's version, it opens an image its owner hid with the account key; without
-   * one it is the legacy path (ADR 10), which needs the key to still be active. Never stored, only
-   * handed to the worker. The caller's own account-key images need no key (ADR 12).
-   */
-  key: RawKey.optional(),
-  /**
-   * An encode's receipt, for an image the app did not store (ADR 12). Used only when neither the image
-   * nor an image of the user with the same bytes records a placement.
-   */
-  receipt: Receipt.optional(),
-});
+export const DecodeRequest = z
+  .strictObject({
+    imageId: z.uuid(),
+    /**
+     * `"auto"` tries every method with its defaults and no code. A method, or a list of up to 3 with
+     * different ids, tries exactly those (a layer with other parameters or a code needs its own
+     * selection). Every layer found is revealed.
+     */
+    method: z.union([z.literal("auto"), MethodSelection, MethodSelectionList]),
+    /**
+     * Legacy (ADR 10): the caller's own active key typed in, for an image hidden with the raw key. Never
+     * stored, only handed to the worker. The caller's own account-key images need no key (ADR 12).
+     */
+    key: RawKey.optional(),
+    /**
+     * An encode's receipt, for the caller's own image the app did not store (ADR 12). Used only when neither
+     * the image nor an image of the user with the same bytes records a placement.
+     */
+    receipt: Receipt.optional(),
+    /**
+     * A recipe someone gave the caller (ADR 13): it opens the one image it was made for, whoever hid it. Used
+     * only when neither the image nor an image of the user with the same bytes records a placement.
+     */
+    recipe: Recipe.optional(),
+  })
+  .refine((request) => !(request.receipt !== undefined && request.recipe !== undefined), {
+    message: "Send a receipt or a recipe, not both",
+    path: ["recipe"],
+  });
 export type DecodeRequest = z.infer<typeof DecodeRequest>;
 
 /** What the encode job reads from `operations.params`: the layers' methods in request order, no messages. */
@@ -69,7 +77,8 @@ export const EncodeParams = z.object({
   placement: Placement.optional(),
 });
 export type EncodeParams = z.infer<typeof EncodeParams>;
-export const DecodeParams = DecodeRequest.pick({ method: true }).extend({
+export const DecodeParams = z.object({
+  method: DecodeRequest.shape.method,
   keyed: z.literal(true).optional(),
   placement: Placement.optional(),
 });

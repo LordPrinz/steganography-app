@@ -1,6 +1,7 @@
 import {
   DecodeRequest,
   EncodeRequest,
+  type ImageRecipe,
   ListOperationsQuery,
   type Operation,
   type OperationAccepted,
@@ -74,6 +75,17 @@ export function operationRoutes({ operations, kv, requireUser }: OperationRoutes
         await enforce(() => createLimiter.hit(user.id));
         const body = await parseBody(req, DecodeRequest);
         return accepted(await refuse(operations.decode(user.id, body)));
+      },
+    },
+
+    "/images/:id/recipe": {
+      GET: async (req: BunRequest<"/images/:id/recipe">) => {
+        const user = await requireUser(req);
+        const id = z.uuid().safeParse(req.params.id);
+        if (!id.success) throw new HttpError(404, "image_not_found", "Image not found");
+        const recipe = await refuse(operations.recipe(user.id, id.data));
+        // A secret for one image: never cached, by the browser or anything in between.
+        return json<ImageRecipe>({ recipe }, { headers: { "Cache-Control": "no-store" } });
       },
     },
 

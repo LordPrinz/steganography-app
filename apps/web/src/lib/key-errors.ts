@@ -3,10 +3,15 @@ import { ApiRequestError } from "@/lib/api.ts";
 import { formatWait } from "@/lib/auth-errors.ts";
 
 export const KEY_INVALID_MESSAGE =
-  "This key or receipt is not valid. Check it for a missing or extra character, and that the receipt goes with the key.";
+  "This key is not valid. Check it for a missing or extra character.";
 export const KEY_REVOKED_MESSAGE =
   "This key was revoked by its owner, so nothing can be decoded with it any more.";
 export const KEY_EXPIRED_MESSAGE = "The key expired before the job ran. Submit it again.";
+
+export const RECIPE_INVALID_MESSAGE =
+  "This recipe does not open anything. Check it for a missing or extra character, and that it came with this image.";
+export const RECIPE_REVOKED_MESSAGE =
+  "The owner revoked the key this recipe came from, so it opens nothing any more.";
 
 /** `key_invalid` or `key_revoked` when the API refused the key itself, otherwise null. */
 export function keyRefusalCode(error: unknown): KeyErrorCode | null {
@@ -20,6 +25,14 @@ export function keyRefusalMessage(error: unknown): string | null {
   const code = keyRefusalCode(error);
   if (code === "key_revoked") return KEY_REVOKED_MESSAGE;
   if (code === "key_invalid") return KEY_INVALID_MESSAGE;
+  return null;
+}
+
+/** Text for a refused recipe or receipt on decode, or null when the error is about something else. */
+export function recipeRefusalMessage(error: unknown): string | null {
+  const code = keyRefusalCode(error);
+  if (code === "key_revoked") return RECIPE_REVOKED_MESSAGE;
+  if (code === "key_invalid") return RECIPE_INVALID_MESSAGE;
   return null;
 }
 
