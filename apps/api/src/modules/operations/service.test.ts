@@ -974,6 +974,16 @@ describe("account key placement (ADR 12)", () => {
     expect((await repo.findById(keyId))?.last_used_at).toBeNull();
   });
 
+  test("a recipe decode refused at the queue does not count as a use", async () => {
+    const { repo, keyService, keyId, recipe } = await sharedByOther();
+    const plain = { ...image, placement_salt: null, placement_key_id: null } as ImageRow;
+    const full = setup({ keys: keyService, source: plain, create: async () => null });
+    await expect(
+      full.service.decode(USER, { imageId: IMAGE_ID, method: "auto", recipe }),
+    ).rejects.toBeInstanceOf(TooManyActiveOperationsError);
+    expect((await repo.findById(keyId))?.last_used_at).toBeNull();
+  });
+
   test("a recipe outlives a rotation and dies with a revoke", async () => {
     const { keyService, recipe, ctx, request } = await sharedByOther();
     await keyService.rotate(OTHER);

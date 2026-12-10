@@ -54,7 +54,7 @@ import { capacityBytes, messageBytes } from "@/lib/capacity.ts";
 import { fetchKeyVersions, KEY_VERSIONS_QUERY_KEY } from "@/lib/key-api.ts";
 import { defaultSelection, METHOD_IDS, METHOD_INFO, selectionError } from "@/lib/methods.ts";
 import { capacityRefusal, requestErrorMessage } from "@/lib/operation-errors.ts";
-import { recipeFileContent, recipeFilename } from "@/lib/recipe.ts";
+import { ownRecipeErrorMessage, recipeFileContent, recipeFilename } from "@/lib/recipe.ts";
 
 interface LayerDraft {
   key: number;
@@ -383,7 +383,11 @@ function EncodeOutcome({ operation }: { operation: Operation }) {
   return (
     <>
       {result?.receipt && operation.resultImage && (
-        <RecipeCard operationId={operation.id} imageId={operation.resultImage.id} />
+        <RecipeCard
+          key={operation.id}
+          operationId={operation.id}
+          imageId={operation.resultImage.id}
+        />
       )}
       {result && (
         <Card>
@@ -503,7 +507,7 @@ function RecipeCard({ operationId, imageId }: { operationId: string; imageId: st
     try {
       setRecipe((await apiGet(`/api/v1/images/${imageId}/recipe`, ImageRecipe)).recipe);
     } catch (failure) {
-      setError(requestErrorMessage(failure));
+      setError(ownRecipeErrorMessage(failure));
     } finally {
       setLoading(false);
     }

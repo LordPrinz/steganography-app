@@ -62,10 +62,11 @@ export const DecodeRequest = z
      */
     recipe: Recipe.optional(),
   })
-  .refine((request) => !(request.receipt !== undefined && request.recipe !== undefined), {
-    message: "Send a receipt or a recipe, not both",
-    path: ["recipe"],
-  });
+  .refine(
+    (request) =>
+      request.recipe === undefined || (request.receipt === undefined && request.key === undefined),
+    { message: "A recipe goes alone, without a receipt or a key", path: ["recipe"] },
+  );
 export type DecodeRequest = z.infer<typeof DecodeRequest>;
 
 /** What the encode job reads from `operations.params`: the layers' methods in request order, no messages. */

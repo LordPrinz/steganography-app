@@ -33,25 +33,29 @@ already derives such a secret: the image key, HKDF of the account key and the pe
 - `GET /api/v1/images/:id/recipe` answers `{ recipe }` with `Cache-Control: no-store` for the owner's image that
   records a placement. The API opens the version the image row names (it must be the caller's), derives the
   image key and encodes the recipe. Nothing is written: the recipe is not in Postgres, Redis or the logs, and
-  asking for one does not change `last_used_at`.
-- An image without a placement is `404 no_recipe`, another user's image `404 image_not_found`, and a revoked
+  asking for one does not change `last_used_at`. The route has its own per-user rate limit (60 an hour), since
+  each call opens an envelope.
+- The recipe comes from the image's own row only, not from a copy with the same bytes: the owner asks for it on
+  the stego image the encode produced. An image without a placement is `404 no_recipe`, another user's image `404 image_not_found`, and a revoked
   chain `403 key_revoked`.
 - The encode result shows a "Show recipe" button. The web client fetches the recipe only when it is clicked and
   keeps it in component state, never in the query cache (as ADR 10 does for the raw key).
 
 **Decoding with a recipe**
 
-- `DecodeRequest` takes `recipe`. A request with both a receipt and a recipe is refused by the contract.
+- `DecodeRequest` takes `recipe`. The contract refuses a recipe sent together with a receipt or a typed key.
 - The caller's own placement wins, as before: the image row, then a copy with the same bytes, then a receipt.
   Only when none is found does the API read the recipe.
 - `KeyService.openVersion(keyId)` opens the envelope of a version whoever owns it, without marking it used. An
-  unknown id or a legacy version with no envelope is `key_invalid`; a version a revoke wiped is `key_revoked`.
+  unknown id, or a legacy version with no envelope that is still active, is `key_invalid`. A version a revoke
+  wiped, or a legacy version that was rotated away, is `key_revoked`.
 - The API derives the expected image key from the opened version and the recipe's salt and compares it with
   the recipe's image key using `timingSafeEqual`. A mismatch is `key_invalid` and queues nothing. So a recipe
   cannot be forged from a receipt, and a real image key moved to another salt or version does not open
   anything.
-- On a match the worker gets the image key, as for any account-key decode. `last_used_at` of the version is
-  written only after every check has passed, so a refused recipe never shows on the owner's key page.
+- On a match the worker gets the image key through the Redis handoff, sealed and with a TTL, as for any
+  account-key decode. The recipe text itself is never written. `last_used_at` of the version is
+  written only after the operation is queued, so a refused recipe never shows on the owner's key page.
 - The image stays owner-scoped. The reader decodes their own upload of the shared image.
 
 **Typed key**
@@ -74,7 +78,8 @@ already derives such a secret: the image key, HKDF of the account key and the pe
 - A user whose images were hidden with a typed legacy key can no longer decode them from the web form, which
   no longer has a key field. The API still accepts the key.
 - `key_revoked` against `key_invalid` for a recipe tells whether a version id was ever issued. Version ids are
-  random UUIDs and appear only in receipts and recipes their owner handed out, so this reveals nothing new.
+  random UUIDs. Outside the owner's own account they appear only in receipts and recipes the owner handed out,
+  so this reveals nothing new.
 
 ## Alternatives considered
 

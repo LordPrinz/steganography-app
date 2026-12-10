@@ -1,4 +1,6 @@
 import { Receipt, Recipe } from "@stego/contracts";
+import { keyRefusalCode } from "@/lib/key-errors.ts";
+import { requestErrorMessage } from "@/lib/operation-errors.ts";
 
 /** File name of a downloaded recipe, tied to the operation that produced it. */
 export function recipeFilename(operationId: string): string {
@@ -31,4 +33,14 @@ export function parseRecipeInput(raw: string): RecipeInput {
   if (recipe.success) return { status: "recipe", recipe: recipe.data };
   const receipt = Receipt.safeParse(trimmed);
   return receipt.success ? { status: "receipt", receipt: receipt.data } : { status: "malformed" };
+}
+
+/** Why the owner could not get the recipe of their own image; the user typed nothing, so no key is blamed. */
+export function ownRecipeErrorMessage(error: unknown): string {
+  const code = keyRefusalCode(error);
+  if (code === "key_revoked") {
+    return "Your key was revoked, so this image has no recipe any more.";
+  }
+  if (code === "key_invalid") return "This image has no recipe. Hide it again with your key.";
+  return requestErrorMessage(error);
 }

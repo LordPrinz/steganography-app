@@ -544,6 +544,15 @@ describe.each(backends)("operations API (%s)", (_name, backend) => {
     });
   });
 
+  describe("GET /images/:id/recipe rate limit", () => {
+    test("is limited per user", async () => {
+      const { ann, image, kv } = await start();
+      const limiter = createRateLimiter(kv, OPERATION_RATE_LIMITS.recipe);
+      for (let i = 0; i < OPERATION_RATE_LIMITS.recipe.limit; i++) await limiter.hit(ann.userId);
+      expect((await ann.request("GET", `/images/${image.id}/recipe`)).status).toBe(429);
+    });
+  });
+
   describe("GET /operations/:id", () => {
     test("is not found for another user's operation", async () => {
       const { client, ann, encode, handoff } = await start();

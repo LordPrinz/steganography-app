@@ -340,16 +340,17 @@ export function createOperationService({
   async function recipeKey(recipe: string) {
     const shared = decodeRecipe(recipe);
     if (!shared) throw new KeyRejectedError("key_invalid");
-    const expected = (await openImageKey(shared.placement)).key;
+    let expected: Uint8Array | undefined;
     try {
-      if (!timingSafeEqual(expected, shared.imageKey)) {
-        shared.imageKey.fill(0);
-        throw new KeyRejectedError("key_invalid");
-      }
+      expected = (await openImageKey(shared.placement)).key;
+      if (!timingSafeEqual(expected, shared.imageKey)) throw new KeyRejectedError("key_invalid");
+      return shared;
+    } catch (error) {
+      shared.imageKey.fill(0);
+      throw error;
     } finally {
-      expected.fill(0);
+      expected?.fill(0);
     }
-    return shared;
   }
 
   /**
@@ -534,6 +535,7 @@ export function createOperationService({
       // A typed key is the legacy path (ADR 10), used only when neither says where the frame is.
       let placement = await findPlacement(userId, image, receipt);
       let keyBytes: Uint8Array | null = null;
+      let sharedKeyId: string | null = null;
       if (placement) {
         typedKey?.fill(0);
         keyBytes = await imageKey(userId, placement);
@@ -542,8 +544,7 @@ export function createOperationService({
         const shared = await recipeKey(recipe);
         placement = shared.placement;
         keyBytes = shared.imageKey;
-        // Recorded only now: the key may be someone else's, and a refused request must not show on their key page.
-        await keys.markUsed(placement.keyId);
+        sharedKeyId = placement.keyId;
       } else {
         keyBytes = typedKey;
       }
@@ -552,7 +553,7 @@ export function createOperationService({
         ...(keyBytes && { keyed: true as const }),
         ...(placement && { placement }),
       };
-      return enqueue(
+      const accepted = await enqueue(
         {
           userId,
           type: "decode",
@@ -564,6 +565,13 @@ export function createOperationService({
         undefined,
         keyBytes,
       );
+      // Recorded only once queued: the key is someone else's, and a refused request must not show on their key page.
+      if (sharedKeyId) {
+        await keys.markUsed(sharedKeyId).catch((error) => {
+          log.error("Could not record the use of a shared key version", error);
+        });
+      }
+      return accepted;
     },
 
     async recipe(userId, imageId) {
