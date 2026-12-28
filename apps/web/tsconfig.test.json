@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": ["node", "bun"], "plugins": [] },
-  "include": ["src/**/*.test.ts"],
+  "include": ["next-env.d.ts", "src/**/*.test.ts", "src/**/*.test.tsx", "src/testing"],
   "exclude": ["node_modules"]
 }
